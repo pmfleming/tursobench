@@ -133,12 +133,24 @@ fn truncate_map<K: Ord, V>(map: &mut BTreeMap<K, V>, count: usize) {
     }
 }
 
+/// Who ran a query recorded in history.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Author {
+    /// The user, from an editor.
+    #[default]
+    You,
+    /// An agent, through the assistant's `run_query` tool.
+    Agent,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HistoryEntry {
     pub database: String,
     pub sql: String,
     pub elapsed_ms: Option<u64>,
     pub failed: bool,
+    #[serde(default)]
+    pub author: Author,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -440,6 +452,7 @@ impl Preferences {
                 .unwrap_or(self.query_timeout_ms),
         }
     }
+    /// Record a query the user ran.
     pub fn record_query(
         &mut self,
         database: &str,
@@ -447,11 +460,33 @@ impl Preferences {
         elapsed_ms: Option<u64>,
         failed: bool,
     ) {
+        self.record(database, sql, elapsed_ms, failed, Author::You);
+    }
+    /// Record a query an agent ran with `run_query`.
+    pub fn record_agent_query(
+        &mut self,
+        database: &str,
+        sql: &str,
+        elapsed_ms: Option<u64>,
+        failed: bool,
+    ) {
+        self.record(database, sql, elapsed_ms, failed, Author::Agent);
+    }
+    /// The newest run of `sql` by `author` replaces their earlier one; the same
+    /// SQL run by the other author keeps its own entry.
+    fn record(
+        &mut self,
+        database: &str,
+        sql: &str,
+        elapsed_ms: Option<u64>,
+        failed: bool,
+        author: Author,
+    ) {
         if sql.len() > SQL_BYTES || database.len() > PATH_BYTES {
             return;
         }
         self.query_history
-            .retain(|h| h.sql != sql || h.database != database);
+            .retain(|h| h.sql != sql || h.database != database || h.author != author);
         self.query_history.insert(
             0,
             HistoryEntry {
@@ -459,6 +494,7 @@ impl Preferences {
                 sql: sql.into(),
                 elapsed_ms,
                 failed,
+                author,
             },
         );
         self.normalize();
@@ -664,8 +700,8 @@ fn decode(payload: &str) -> Result<Preferences, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        CachedDatabase, MapLayout, Path, PathBuf, Preferences, Provider, SQL_BYTES, Sharing, Store,
-        decode, normalized_absolute,
+        Author, CachedDatabase, MapLayout, Path, PathBuf, Preferences, Provider, SQL_BYTES,
+        Sharing, Store, decode, normalized_absolute,
     };
     use crate::appearance::Mode;
     fn open(path: &Path) -> tursobench_db::preferences::Store {
@@ -727,6 +763,11 @@ mod tests {
         for i in 0..150 {
             prefs.record_query("db-a", &format!("SELECT {i}"), Some(i), false);
         }
+        // The agent's run of the newest SQL keeps its own entry beside the user's.
+        prefs.record_agent_query("db-a", "SELECT 149", Some(3), true);
+        assert_eq!(prefs.query_history[0].author, Author::Agent);
+        assert_eq!(prefs.query_history[1].author, Author::You);
+        assert_eq!(prefs.query_history[1].sql, "SELECT 149");
         prefs.bookmark("db-a", "Quoted", "SELECT ';'");
         prefs
             .inspector_visibility
@@ -763,6 +804,8 @@ mod tests {
         assert_eq!(loaded.font_size, 18);
         assert_eq!(loaded.appearance, Some(Mode::Light));
         assert_eq!(loaded.query_history.len(), 100);
+        assert_eq!(loaded.query_history[0].author, Author::Agent);
+        assert!(loaded.query_history[0].failed);
         assert_eq!(loaded.saved_queries[0].sql, "SELECT ';'");
         assert_eq!(loaded.map_layouts, prefs.map_layouts);
         assert_eq!(loaded.inspector_visibility, prefs.inspector_visibility);

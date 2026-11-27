@@ -3,6 +3,7 @@ use super::{
     App, View,
     icons::{self, Icon},
 };
+use crate::storage::Author;
 use eframe::egui;
 use tursobench_db::{Diagnostic, Operation};
 
@@ -107,7 +108,7 @@ impl App {
         }
         let threshold = self.limits().slow_query_ms;
         ui.horizontal(|ui| {
-            let toggles = 2.0 * (28.0 + ui.spacing().item_spacing.x);
+            let toggles = 3.0 * (28.0 + ui.spacing().item_spacing.x);
             ui.add_sized(
                 [(ui.available_width() - toggles).max(40.0), 28.0],
                 egui::TextEdit::singleline(&mut self.database.tools.history_search)
@@ -134,8 +135,10 @@ impl App {
                     *selected = !*selected;
                 }
             }
+            author_filter(ui, &mut self.database.tools.history_author);
         });
         ui.add_space(4.0);
+        let author = self.database.tools.history_author;
         let query = self.database.tools.history_search.to_lowercase();
         let mut entries: Vec<_> = self
             .preferences
@@ -147,17 +150,20 @@ impl App {
                     && (query.is_empty() || h.sql.to_lowercase().contains(&query))
                     && (!self.database.tools.slow_only
                         || h.elapsed_ms.is_some_and(|ms| ms >= threshold))
+                    && author.is_none_or(|author| h.author == author)
             })
             .collect();
         if self.database.tools.sort_slow {
             entries.sort_by_key(|(_, h)| std::cmp::Reverse(h.elapsed_ms));
         }
         if entries.is_empty() {
-            ui.weak(if query.is_empty() && !self.database.tools.slow_only {
-                "No history"
-            } else {
-                "No matching history"
-            });
+            ui.weak(
+                if query.is_empty() && !self.database.tools.slow_only && author.is_none() {
+                    "No history"
+                } else {
+                    "No matching history"
+                },
+            );
         }
         let mut chosen = None;
         let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 2.0);
@@ -170,6 +176,7 @@ impl App {
                         failed: entry.failed,
                         slow: entry.elapsed_ms.is_some_and(|ms| ms >= threshold),
                         legacy: entry.database.is_empty(),
+                        agent: entry.author == Author::Agent,
                     }
                     .show(ui)
                 })
@@ -606,12 +613,46 @@ fn query_actions(
     .inner
 }
 
+const AGENT_RAN: &str = "Run by the agent from the chat";
+
+/// Who ran the listed queries: everyone, you or the agent. Its icon is
+/// selected while the list leaves anyone out.
+fn author_filter(ui: &mut egui::Ui, author: &mut Option<Author>) {
+    const CHOICES: [(Option<Author>, &str); 3] = [
+        (None, "Everyone's queries"),
+        (Some(Author::You), "Your queries"),
+        (Some(Author::Agent), "The agent's queries"),
+    ];
+    let current = CHOICES
+        .iter()
+        .find(|(choice, _)| choice == author)
+        .map_or("", |(_, label)| label);
+    let response = icons::control(
+        ui,
+        Icon::Assistant,
+        "Who ran it",
+        "",
+        author.is_some(),
+        false,
+    )
+    .on_hover_text(format!("{current} · choose whose queries to list"));
+    egui::Popup::menu(&response).show(|ui| {
+        for (choice, label) in CHOICES {
+            if ui.selectable_label(*author == choice, label).clicked() {
+                *author = choice;
+                ui.close();
+            }
+        }
+    });
+}
+
 struct HistoryRow<'a> {
     sql: &'a str,
     elapsed_ms: Option<u64>,
     failed: bool,
     slow: bool,
     legacy: bool,
+    agent: bool,
 }
 impl HistoryRow<'_> {
     fn show(&self, ui: &mut egui::Ui) -> Option<QueryAction> {
@@ -652,6 +693,9 @@ impl HistoryRow<'_> {
                 "Load history query",
                 "Delete history entry",
                 |ui| {
+                    if self.agent {
+                        icons::hint(ui, Icon::Assistant, 14.0, AGENT_RAN);
+                    }
                     ui.small(self.elapsed_ms.map_or("—".into(), |ms| format!("{ms} ms")));
                     for (visible, label, color, detail) in [
                         (
@@ -707,7 +751,7 @@ fn sql_preview(sql: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{App, Diagnostic, egui};
+    use super::{App, Author, Diagnostic, egui};
     use crate::app::settings::{Page, assert_controls_fit};
     use crate::app::test_ui::{self, control, nodes, pointer};
     use crate::appearance::Mode;
@@ -859,6 +903,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn history_lists_everyones_queries_or_only_yours_or_the_agents() {
+        let (ctx, mut app) = test_ui::app();
+        app.database.tools.database_scope = "/work/current.db".into();
+        app.preferences
+            .record_query("/work/current.db", "SELECT 'mine'", Some(5), false);
+        app.preferences
+            .record_agent_query("/work/current.db", "SELECT 'agent'", Some(7), false);
+        let listed = |app: &mut App| {
+            let output = frame(app, &ctx, History, 240.0, vec![]);
+            test_ui::texts(&output)
+                .map(|t| t.galley.job.text.clone())
+                .filter(|text| text.starts_with("SELECT"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&mut app), ["SELECT 'agent'", "SELECT 'mine'"]);
+        for (choice, author, shown) in [
+            ("The agent's queries", Some(Author::Agent), "SELECT 'agent'"),
+            ("Your queries", Some(Author::You), "SELECT 'mine'"),
+        ] {
+            click(&mut app, &ctx, History, "Who ran it");
+            click(&mut app, &ctx, History, choice);
+            assert_eq!(app.database.tools.history_author, author);
+            assert_eq!(listed(&mut app), [shown]);
+        }
+        click(&mut app, &ctx, History, "Who ran it");
+        click(&mut app, &ctx, History, "Everyone's queries");
+        assert_eq!(app.database.tools.history_author, None);
+        assert_eq!(listed(&mut app).len(), 2);
     }
 
     #[test]

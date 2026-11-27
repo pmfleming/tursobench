@@ -56,6 +56,8 @@ pub(super) struct Tools {
     pub bookmark_name: String,
     pub slow_only: bool,
     pub sort_slow: bool,
+    /// Show only queries this author ran; `None` shows everyone's.
+    pub history_author: Option<crate::storage::Author>,
     pub pending_history: BTreeMap<u64, (String, String)>,
     pub database_scope: String,
 }

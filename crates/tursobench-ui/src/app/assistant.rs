@@ -7,10 +7,12 @@ use super::{
     icons::{self, Icon},
     presentation::{self, Intent},
 };
-use crate::assistant_tools::{self as tools, AgentAccess, Host, Proposal, Sharing};
+use crate::assistant_tools::{self as tools, AgentAccess, Event, Host, Sharing};
 use eframe::egui;
 use serde_json::Value as Json;
 use std::sync::{Arc, Mutex, mpsc};
+#[cfg(test)]
+pub(super) use transcript::OPEN_QUERY;
 use transcript::{Action, entry_ui};
 use tursobench_assistant::{
     agent::{Agent, Protocol, Spec, Update, Wake},
@@ -34,11 +36,18 @@ pub(super) enum Entry {
     Notice(Intent, String),
 }
 
+impl Entry {
+    /// A reply or thought with nothing to show.
+    pub(super) fn is_blank(&self) -> bool {
+        matches!(self, Self::Reply(text) | Self::Thought(text) if text.trim().is_empty())
+    }
+}
+
 struct Running {
     // Field order is drop order: stop the agent before its tool endpoint.
     agent: Agent,
     host: Arc<Host>,
-    proposals: mpsc::Receiver<Proposal>,
+    events: mpsc::Receiver<Event>,
     endpoint: Endpoint,
     /// Whether the chat already said this agent never reached the tools.
     told_unconnected: bool,
@@ -327,12 +336,25 @@ impl App {
             return;
         };
         let updates: Vec<_> = running.agent.updates.try_iter().collect();
-        let proposals: Vec<_> = running.proposals.try_iter().collect();
+        let events: Vec<_> = running.events.try_iter().collect();
         for update in updates {
             self.assistant_update(update);
         }
-        for proposal in proposals {
-            self.open_assistant_proposal(proposal.sql);
+        for event in events {
+            match event {
+                Event::Proposed(sql) => self.open_assistant_proposal(sql),
+                Event::Ran {
+                    sql,
+                    elapsed_ms,
+                    failed,
+                } => {
+                    // Recorded under the database the conversation reads.
+                    let database = self.database.assistant.database.clone();
+                    self.preferences
+                        .record_agent_query(&database, &sql, Some(elapsed_ms), failed);
+                    self.store.save(&self.preferences);
+                }
+            }
         }
     }
 
@@ -414,7 +436,7 @@ impl App {
         let program = self.database.assistant.program.clone().unwrap_or(program);
         let wake = ctx.clone();
         let wake: Wake = Arc::new(move || wake.request_repaint());
-        let (tx, proposals) = mpsc::channel();
+        let (tx, events) = mpsc::channel();
         let host = Arc::new(Host::new(
             self.database.assistant.session.clone(),
             access,
@@ -459,7 +481,7 @@ impl App {
         self.database.assistant.running = Some(Running {
             agent,
             host,
-            proposals,
+            events,
             endpoint,
             told_unconnected: false,
             stopped: false,
@@ -551,6 +573,11 @@ impl App {
         }
         let mut actions = vec![];
         for (index, entry) in self.database.assistant.entries.iter().enumerate() {
+            // Whitespace between tool calls, or thinking the agent keeps to
+            // itself, would only leave a gap.
+            if entry.is_blank() {
+                continue;
+            }
             ui.push_id(index, |ui| entry_ui(ui, entry, &mut actions));
             ui.add_space(6.0);
         }

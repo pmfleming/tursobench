@@ -12,6 +12,8 @@ use eframe::egui;
 use serde_json::Value as Json;
 
 const MAX_TOOL_TEXT: usize = 4096;
+/// The name of a query row's icon, which opens the agent's query without running it.
+pub(in crate::app) const OPEN_QUERY: &str = "Open this query in a new SQL editor tile (not run)";
 
 /// What a click in the conversation asks of the app.
 pub(super) enum Action {
@@ -53,7 +55,8 @@ fn tool_ui(
     let (icon, summary) = match name {
         tools::LIST_TABLES => (Icon::Data, "Listed tables".to_owned()),
         tools::DESCRIBE_TABLE => (Icon::Structure, format!("Described {}", argument("name"))),
-        tools::RUN_QUERY => (Icon::Run, first_line(argument("sql"))),
+        // The SQL icon, as on a code block: it opens the query, it does not run it.
+        tools::RUN_QUERY => (Icon::Sql, first_line(argument("sql"))),
         tools::PROPOSE_SQL => (Icon::Sql, "Proposed SQL".to_owned()),
         other => (Icon::Command, other.to_owned()),
     };
@@ -72,10 +75,34 @@ fn tool_ui(
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                // A query's icon opens it in the editor; its colour is the call's state.
+                let sql = argument("sql");
+                let opens = name == tools::RUN_QUERY && !sql.trim().is_empty();
+                let sense = if opens {
+                    egui::Sense::click()
+                } else {
+                    egui::Sense::hover()
+                };
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), sense);
+                let color = if response.hovered() && opens {
+                    ui.visuals().strong_text_color()
+                } else {
+                    color
+                };
                 icons::paint(ui.painter(), rect, icon, color);
-                response.on_hover_text(format!("{name} · {state}"));
+                if opens {
+                    response.widget_info(|| {
+                        egui::WidgetInfo::labeled(egui::Role::Button, true, OPEN_QUERY)
+                    });
+                    let response = response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(format!("{OPEN_QUERY} · {state}"));
+                    if response.clicked() {
+                        actions.push(Action::OpenSql(sql.trim().to_owned()));
+                    }
+                } else {
+                    response.on_hover_text(format!("{name} · {state}"));
+                }
                 egui::CollapsingHeader::new(text)
                     .id_salt("tool")
                     .default_open(false)

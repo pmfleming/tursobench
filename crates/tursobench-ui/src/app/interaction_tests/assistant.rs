@@ -1,8 +1,8 @@
 use super::{App, control, egui, fixture, frame_at, wait_until};
-use crate::app::assistant::Entry;
+use crate::app::assistant::{Entry, OPEN_QUERY};
 use crate::app::test_ui::{nodes, pointer, scroll_down_at};
 use crate::assistant_tools::{PROPOSE_SQL, RUN_QUERY, Sharing};
-use crate::storage::Provider;
+use crate::storage::{Author, Provider};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use tursobench_assistant::account::{Model, Operation, SignIn, Status};
@@ -192,6 +192,10 @@ fn a_conversation_shares_results_by_default_streams_tools_and_proposes_sql_witho
     press(&mut app, &ctx, "Open in a new SQL editor tile (not run)");
     assert_eq!(app.database.document.sql, "SELECT * FROM t;");
     assert!(app.database.document.active.is_none());
+    // A query row's icon opens the agent's query in one click, without running it.
+    press(&mut app, &ctx, OPEN_QUERY);
+    assert_eq!(app.database.document.sql, "SELECT count(*)\nFROM t");
+    assert!(app.database.document.active.is_none());
 
     // Tools reach the real session: reads work, writes only become proposals.
     let host = app.database.assistant.host().unwrap();
@@ -200,6 +204,17 @@ fn a_conversation_shares_results_by_default_streams_tools_and_proposes_sql_witho
     assert!(!read.is_error, "{}", read.text);
     assert!(read.text.contains("[[2]]"), "{}", read.text);
     assert!(query("DELETE FROM t").is_error);
+    // Each query the agent ran is in this database's history, marked as its own;
+    // a refused write is recorded as failed.
+    wait_until(&mut app, &ctx, |a| a.preferences.query_history.len() >= 2);
+    let history = &app.preferences.query_history;
+    assert!(
+        history
+            .iter()
+            .all(|h| h.author == Author::Agent && h.database == database)
+    );
+    assert!(history[0].sql == "DELETE FROM t" && history[0].failed);
+    assert!(history[1].sql == "SELECT count(*) AS n FROM t" && !history[1].failed);
     let proposed = host.call(
         PROPOSE_SQL,
         &serde_json::json!({"sql": "DELETE FROM t WHERE id = 2"}),

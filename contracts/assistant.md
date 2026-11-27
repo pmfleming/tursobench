@@ -157,6 +157,14 @@ The tool server speaks MCP (newline-delimited JSON-RPC: `initialize`, `ping`,
 Every tool is annotated `readOnlyHint`, so agents that honour it (Codex) call
 them without asking for approval.
 
+Every `run_query` call that reaches the open database, refused or not, is recorded
+in that database's query history as the agent's, with its time and whether it
+failed; History can list everyone's queries, only the user's or only the agent's.
+The agent's run of some SQL and the user's run of the same SQL keep separate
+entries. In the chat, a query's SQL icon opens it in a new editor tile without
+running it, and its colour shows whether the call is running, done or failed.
+Replies and thoughts that are only whitespace are not shown or copied.
+
 Queries pass two independent guards. A parser gate accepts exactly one `SELECT`
 (including `WITH … SELECT`), `EXPLAIN SELECT` or `EXPLAIN QUERY PLAN SELECT`,
 and applies the coordinated-session rules. Referenced view definitions are checked

@@ -175,8 +175,10 @@ Disconnected workspaces with local drafts, pending exports or uncertain outcomes
 reachable in the sidebar. Their path cannot be edited or cleared by cancelling an open.
 
 - **Tables:** browse the active database’s schema; refresh reloads catalog and columns.
-- **History:** beside the search field, the filter icon shows only slow queries and
-  the down-arrow orders by duration. Each entry is two lines: its SQL, then timing
+- **History:** beside the search field, the filter icon shows only slow queries,
+  the down-arrow orders by duration and the agent icon lists everyone's queries,
+  only yours or only the agent's. Queries the agent ran from the chat are recorded
+  too, marked with the agent icon. Each entry is two lines: its SQL, then timing
   and any failed/slow status; a red or amber edge marks failed and slow entries.
   Click its SQL preview or editor icon to load it. Row icons stay faint until the
   pointer is over the row. Loading clears bindings and does not execute
@@ -391,6 +393,8 @@ complete results** (up to the database's row limit, at most 10,000 rows and 2 Mi
 The agent, model and reasoning level stay global.
 The agent can list tables, describe one, run one read-only SELECT when results
 are shared, and propose SQL. Any other tool it asks for is declined with a notice.
+Each query it runs goes into the database's History, marked as the agent's, and
+the SQL icon on its row in the chat opens it in a new editor tile without running it.
 If an agent never starts these tools, the chat says so after its first reply;
 start a new conversation to try again. Proposed SQL, and any SQL block
 in a reply, opens in a new SQL editor tile without running; you review and run it.

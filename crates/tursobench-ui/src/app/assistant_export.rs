@@ -8,10 +8,14 @@ use serde_json::Value as Json;
 
 /// The most recent reply, or `None` before the agent has answered.
 pub(super) fn last_reply(entries: &[Entry], format: CopyFormat) -> Option<String> {
-    entries.iter().rev().find_map(|entry| match entry {
-        Entry::Reply(text) => Some(render(text.trim(), format)),
-        _ => None,
-    })
+    entries
+        .iter()
+        .rev()
+        .filter(|e| !e.is_blank())
+        .find_map(|entry| match entry {
+            Entry::Reply(text) => Some(render(text.trim(), format)),
+            _ => None,
+        })
 }
 
 /// Every message, reply, tool call and notice; the agent's private thinking
@@ -19,7 +23,7 @@ pub(super) fn last_reply(entries: &[Entry], format: CopyFormat) -> Option<String
 pub(super) fn conversation(entries: &[Entry], agent: &str, format: CopyFormat) -> String {
     let mut out = String::new();
     let mut speaker = "";
-    for entry in entries {
+    for entry in entries.iter().filter(|e| !e.is_blank()) {
         let (who, body) = match entry {
             Entry::User(text) => ("You", text.trim().to_owned()),
             Entry::Reply(text) => (agent, text.trim().to_owned()),
@@ -234,6 +238,13 @@ mod tests {
              <ul><li>one</li><li>two</li></ul>"
         );
         assert_eq!(last_reply(&entries[..1], CopyFormat::Markdown), None);
+        // Whitespace streamed after the answer is not a reply of its own.
+        let mut trailing = chat();
+        trailing.push(Entry::Reply("\n\n".into()));
+        assert_eq!(
+            last_reply(&trailing, CopyFormat::Markdown),
+            last_reply(&entries, CopyFormat::Markdown)
+        );
         // Bold carries past inline code, as the panel draws it.
         assert_eq!(
             inline("**a `b` c** d"),

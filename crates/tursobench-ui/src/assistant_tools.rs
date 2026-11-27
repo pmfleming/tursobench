@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use std::{
     sync::{Arc, Mutex, mpsc::Sender},
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tursobench_assistant::mcp::{ToolHost, ToolOutput, ToolSpec};
 use tursobench_db::assistant::{Handle, MAX_BYTES, MAX_ROWS, MOST_BYTES, MOST_ROWS, Tool};
@@ -17,6 +17,7 @@ pub const PROPOSE_SQL: &str = "propose_sql";
 pub const NAMES: [&str; 4] = [LIST_TABLES, DESCRIBE_TABLE, RUN_QUERY, PROPOSE_SQL];
 const TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_PROPOSAL: usize = 256 * 1024;
+const NO_DATABASE: &str = "No database is open in TursoBench right now.";
 
 /// What the user lets every agent read in one database; a default, changeable
 /// per database.
@@ -59,28 +60,37 @@ impl AgentAccess {
     }
 }
 
-pub struct Proposal {
-    pub sql: String,
+/// What a tool call asks of the UI thread.
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// Open SQL the agent proposed in a new editor tile, without running it.
+    Proposed(String),
+    /// The agent ran a query; it goes into the database's history.
+    Ran {
+        sql: String,
+        elapsed_ms: u64,
+        failed: bool,
+    },
 }
 
 pub struct Host {
     pub session: Arc<Mutex<Option<Handle>>>,
     /// What the user shares now; it changes while the agent runs.
     access: Mutex<AgentAccess>,
-    proposals: Sender<Proposal>,
+    events: Sender<Event>,
     wake: Arc<dyn Fn() + Send + Sync>,
 }
 impl Host {
     pub fn new(
         session: Arc<Mutex<Option<Handle>>>,
         access: AgentAccess,
-        proposals: Sender<Proposal>,
+        events: Sender<Event>,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Self {
         Self {
             session,
             access: Mutex::new(access),
-            proposals,
+            events,
             wake,
         }
     }
@@ -91,13 +101,36 @@ impl Host {
         *self.access.lock().unwrap()
     }
     fn database(&self, tool: Tool) -> ToolOutput {
-        let Some(handle) = self.session.lock().unwrap().clone() else {
-            return ToolOutput::error("No database is open in TursoBench right now.");
-        };
-        match handle.call(tool, TIMEOUT) {
+        self.call_database(tool)
+            .unwrap_or_else(|| ToolOutput::error(NO_DATABASE))
+    }
+    /// `None` when no database is open, so the call never reached one.
+    fn call_database(&self, tool: Tool) -> Option<ToolOutput> {
+        let handle = self.session.lock().unwrap().clone()?;
+        Some(match handle.call(tool, TIMEOUT) {
             Ok(value) => ToolOutput::ok(value.to_string()),
             Err(error) => ToolOutput::error(error.message),
+        })
+    }
+    /// Run the agent's query and tell the UI, which records it in history.
+    fn query(&self, sql: &str, access: AgentAccess) -> ToolOutput {
+        let started = Instant::now();
+        let Some(output) = self.call_database(Tool::Query {
+            sql: sql.into(),
+            rows: access.rows(),
+            bytes: access.bytes(),
+        }) else {
+            return ToolOutput::error(NO_DATABASE);
+        };
+        let ran = Event::Ran {
+            sql: sql.into(),
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+            failed: output.is_error,
+        };
+        if self.events.send(ran).is_ok() {
+            (self.wake)();
         }
+        output
     }
 }
 
@@ -168,18 +201,12 @@ impl ToolHost for Host {
                 "The user shares only the schema with you, not row data. Describe the \
                  query instead, or use propose_sql so they can run it.",
             )),
-            RUN_QUERY => text_argument(arguments, "sql").map(|sql| {
-                self.database(Tool::Query {
-                    sql: sql.into(),
-                    rows: access.rows(),
-                    bytes: access.bytes(),
-                })
-            }),
+            RUN_QUERY => text_argument(arguments, "sql").map(|sql| self.query(sql, access)),
             PROPOSE_SQL => text_argument(arguments, "sql").map(|sql| {
                 if sql.len() > MAX_PROPOSAL {
                     return ToolOutput::error("The SQL is larger than 256 KiB");
                 }
-                if self.proposals.send(Proposal { sql: sql.into() }).is_err() {
+                if self.events.send(Event::Proposed(sql.into())).is_err() {
                     return ToolOutput::error("TursoBench could not open an editor tile");
                 }
                 (self.wake)();
@@ -253,8 +280,8 @@ pub fn system_prompt(database: Option<&str>, access: AgentAccess) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentAccess, Arc, DESCRIBE_TABLE, Host, Mutex, NAMES, PROPOSE_SQL, RUN_QUERY, Sharing,
-        ToolHost, json, system_prompt,
+        AgentAccess, Arc, DESCRIBE_TABLE, Event, Host, Mutex, NAMES, PROPOSE_SQL, RUN_QUERY,
+        Sharing, ToolHost, json, system_prompt,
     };
     use std::sync::mpsc;
     fn access(sharing: Sharing, row_limit: usize) -> AgentAccess {
@@ -274,10 +301,15 @@ mod tests {
         host.set_access(access(Sharing::Limited, 1000));
         let closed = host.call(RUN_QUERY, &json!({"sql": "SELECT 1"}));
         assert!(closed.is_error && closed.text.contains("No database"));
+        // A query that reached no database is not history.
+        assert!(rx.try_recv().is_err());
         assert!(host.call(DESCRIBE_TABLE, &json!({})).is_error);
         let proposed = host.call(PROPOSE_SQL, &json!({"sql": "DELETE FROM t"}));
         assert!(!proposed.is_error);
-        assert_eq!(rx.try_recv().unwrap().sql, "DELETE FROM t");
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            Event::Proposed("DELETE FROM t".into())
+        );
         assert_eq!(
             host.tools().iter().map(|t| t.name).collect::<Vec<_>>(),
             NAMES
