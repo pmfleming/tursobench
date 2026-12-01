@@ -194,15 +194,23 @@ impl Source {
                 "Typed JSON exceeds 16 MiB; use JSONL for streaming imports",
             ));
         }
-        let mut data: Json = serde_json::from_reader(BufReader::new(file)).map_err(error)?;
-        let header = data["header"].take();
+        let data: Json = serde_json::from_reader(BufReader::new(file)).map_err(error)?;
+        // Any other JSON, such as a plain array of records, is not typed JSON;
+        // indexing it mutably would panic the session worker.
+        let Json::Object(mut data) = data else {
+            return Err(error(
+                "Not TursoBench typed JSON: expected an object with header, rows and end",
+            ));
+        };
+        let mut take = |key: &str| data.remove(key).unwrap_or(Json::Null);
+        let (header, rows, end) = (take("header"), take("rows"), take("end"));
         if header["format"] != "tursobench-typed-json" || header["version"] != 1 {
             return Err(error("Unsupported typed JSON format/version"));
         }
-        let Json::Array(rows) = data["rows"].take() else {
+        let Json::Array(rows) = rows else {
             return Err(error("Missing typed JSON rows"));
         };
-        if data["end"]["rows"].as_u64() != Some(rows.len() as u64) {
+        if end["rows"].as_u64() != Some(rows.len() as u64) {
             return Err(error("Typed JSON end count mismatch"));
         }
         Ok((header, Self::Json(rows.into_iter())))

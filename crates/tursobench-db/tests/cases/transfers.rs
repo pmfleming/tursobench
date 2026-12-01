@@ -293,3 +293,27 @@ fn exports_publish_only_rows_that_import_back() {
     );
     c.close();
 }
+
+#[test]
+fn untyped_json_is_refused_and_the_session_keeps_working() {
+    let (dir, path) = common::database("plain.db", &["CREATE TABLE t(id INTEGER)"]);
+    let mut c = Client::open(&path, Access::ReadWrite);
+    for (name, text) in [
+        ("array.json", r#"[{"id": 1}, {"id": 2}]"#),
+        ("number.json", "42"),
+        ("rows.json", r#"{"header": [], "rows": {}}"#),
+    ] {
+        let input = dir.path().join(name);
+        std::fs::write(&input, text).unwrap();
+        let reply = c.run(Operation::PreviewImport {
+            path: input,
+            format: ImportFormat::Json,
+            kinds: vec![],
+            null_marker: "\\N".into(),
+        });
+        assert!(reply.preview.is_none(), "{name}");
+        assert!(reply.failure.is_some(), "{name}");
+    }
+    assert_eq!(c.count("t"), 0);
+    c.close();
+}
