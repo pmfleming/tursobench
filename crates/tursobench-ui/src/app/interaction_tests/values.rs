@@ -820,3 +820,43 @@ fn the_limits_panel_sets_this_database_alone_and_can_load_without_asking() {
     preview_shows_image(&mut app, &ctx);
     app.close();
 }
+
+/// A deferred value leaves only its own record read-only: the other records
+/// on the page still edit, and inserts stay available.
+#[test]
+fn a_deferred_value_makes_only_its_own_record_read_only() {
+    let (_dir, _ctx, mut app) = super::browsing(
+        "t",
+        "id INTEGER PRIMARY KEY, data BLOB",
+        "(1, X'00'), (2, X'01')",
+        true,
+    );
+    app.database.document.result.rows[0][1] =
+        Value::Deferred(Box::new(tursobench_core::DeferredCell {
+            handle: None,
+            kind: tursobench_core::LargeKind::Blob,
+            bytes: 80 * 1024 * 1024,
+            head: vec![0],
+        }));
+    assert!(app.can_edit());
+    assert!(!app.row_editable(0) && app.row_editable(1));
+    app.start_inline(1, 0);
+    assert!(app.database.document.tools.inline.is_some());
+    app.stage_inline(1, 0, Value::Integer(20));
+    assert_eq!(
+        app.database.document.drafts.as_ref().unwrap().edits.len(),
+        1
+    );
+    // The incomplete record is refused, leaving the staged edit as it was.
+    app.stage_cell(0, 0, Value::Integer(10));
+    assert_eq!(
+        app.database.document.drafts.as_ref().unwrap().edits.len(),
+        1
+    );
+    assert!(
+        app.database.status.contains("deferred"),
+        "{}",
+        app.database.status
+    );
+    app.close();
+}

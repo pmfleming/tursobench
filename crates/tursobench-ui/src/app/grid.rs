@@ -720,6 +720,8 @@ impl App {
         funnel
     }
     fn grid_row(&mut self, ui: &mut egui::Ui, row: usize, editable: bool) -> Option<GridAction> {
+        // A row with a deferred value lacks the originals an edit compares.
+        let editable = editable && self.row_complete(row);
         ui.horizontal(|ui| {
             let document = &self.database.document;
             let overlay = document.tools.draft_ui.rows.get(&row);

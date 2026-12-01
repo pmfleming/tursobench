@@ -326,8 +326,10 @@ impl App {
             self.database.document.tools.detail = Some(row);
             self.database.document.ui.inspector = shell::DetailMode::Record;
         }
-        if self.can_edit() {
+        if self.row_editable(row) {
             self.cell_editing(ui, row, col);
+        } else if self.can_edit() {
+            ui.small("This record holds a value too large to keep, so it is read-only. Other records stay editable.");
         } else {
             ui.small("Editing requires writable access, editor autocommit, a complete controlled non-engine-managed table result with a proven key, and no pending/uncertain commit. Arbitrary SQL results remain read-only.");
         }

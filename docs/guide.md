@@ -282,6 +282,8 @@ Delete removes the selection, **Replace from file** loads up to 64 KiB, and the
 hex lens's context menu also sets NULL. Changed bytes show in the pending
 colour. Edits are staged like any cell edit and written only on Commit; a blob
 stays a blob. A lens never changes a stored value, a row copy or an export.
+A record holding a value too large to keep in memory is read-only, since an
+edit compares every original value; the other records on the page stay editable.
 
 ### Spreadsheet editing
 

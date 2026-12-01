@@ -69,7 +69,11 @@ impl App {
     pub(in crate::app) fn value_refusal(&self) -> Option<&'static str> {
         let view = self.database.document.tools.values.view.as_ref()?;
         let value = self.field_value(view.row, view.col);
-        refusal(self.can_edit(), value, &view.source)
+        let refused = refusal(self.can_edit(), value, &view.source);
+        if refused.is_none() && !self.row_complete(view.row) {
+            return Some("Another value in this record is too large to keep, so it is read-only");
+        }
+        refused
     }
 
     /// Stage `bytes` as the open field's new blob, refused past the edit

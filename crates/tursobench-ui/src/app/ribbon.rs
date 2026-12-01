@@ -75,9 +75,11 @@ impl App {
             }
             Action::Refresh => self.requests_enabled(),
             Action::Insert => self.can_edit(),
-            Action::CloneRecord | Action::DeleteRecord => {
-                self.can_edit() && self.database.document.inspect.is_some()
-            }
+            Action::CloneRecord | Action::DeleteRecord => self
+                .database
+                .document
+                .inspect
+                .is_some_and(|(r, _)| self.row_editable(r)),
             Action::CopyRecord | Action::Inspect | Action::CopyValue => {
                 self.database.document.inspect.is_some()
             }

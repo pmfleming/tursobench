@@ -224,7 +224,7 @@ impl App {
             self.open_value(row, column);
             return;
         }
-        if !self.can_edit() {
+        if !self.row_editable(row) {
             self.open_cell(row, column);
             return;
         }

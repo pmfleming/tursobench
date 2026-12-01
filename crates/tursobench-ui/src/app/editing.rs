@@ -299,16 +299,11 @@ impl App {
     pub(super) fn can_edit(&self) -> bool {
         let database = &self.database;
         let document = &database.document;
-        let rows = &document.result.rows;
         let table = document.table.as_ref();
         !database
             .documents
             .values()
             .any(|d| d.has_drafts() || d.active.is_some())
-            && !rows
-                .iter()
-                .flatten()
-                .any(|v| matches!(v, Value::Deferred(_)))
             && !document.stale
             && database.writable
             && database.ready
@@ -329,6 +324,18 @@ impl App {
                 .completion
                 .as_ref()
                 .is_some_and(|c| c.error.is_none() && c.delivery == Delivery::Complete)
+    }
+    /// Whether retained row `row` holds every original value, as updating,
+    /// deleting or cloning it needs; a deferred value leaves it read-only
+    /// while the rest of the page stays editable.
+    pub(super) fn row_complete(&self, row: usize) -> bool {
+        let rows = &self.database.document.result.rows;
+        rows.get(row)
+            .is_some_and(|r| !r.iter().any(|v| matches!(v, Value::Deferred(_))))
+    }
+    /// Whether row `row` can be edited now.
+    pub(super) fn row_editable(&self, row: usize) -> bool {
+        self.row_complete(row) && self.can_edit()
     }
     pub(super) fn stage(&mut self, f: impl FnOnce(&mut DraftBatch)) -> bool {
         if !self.can_edit() {
@@ -396,7 +403,7 @@ impl App {
         });
     }
     pub(super) fn clone_row(&mut self, row: usize) {
-        if !self.can_edit() {
+        if !self.row_editable(row) {
             return;
         }
         if let (Some(table), Some(row)) = (
