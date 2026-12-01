@@ -55,24 +55,50 @@ impl DraftBatch {
             + self.edits.iter().map(Edit::bytes).sum::<usize>()
     }
     pub fn stage_cell(&mut self, original: Vec<Value>, column: usize, value: Value) {
+        self.stage_changes(original, [(column, value)]);
+    }
+    /// Stage changes to one row in one pass over the batch: they merge into
+    /// its pending update, which replaces any pending deletion of it.
+    pub fn stage_changes(
+        &mut self,
+        original: Vec<Value>,
+        changes: impl IntoIterator<Item = (usize, Value)>,
+    ) {
         self.edits
             .retain(|e| !matches!(e, Edit::Delete { original: o } if *o == original));
-        if let Some(Edit::Update { changes, .. }) = self
+        let found = self
             .edits
-            .iter_mut()
-            .find(|e| matches!(e, Edit::Update { original: o, .. } if *o == original))
-        {
-            if let Some((_, v)) = changes.iter_mut().find(|(i, _)| *i == column) {
-                *v = value;
-            } else {
-                changes.push((column, value));
-            }
-        } else {
+            .iter()
+            .position(|e| matches!(e, Edit::Update { original: o, .. } if *o == original));
+        let index = found.unwrap_or_else(|| {
             self.edits.push(Edit::Update {
                 original,
-                changes: vec![(column, value)],
+                changes: vec![],
             });
+            self.edits.len() - 1
+        });
+        let Edit::Update {
+            changes: staged, ..
+        } = &mut self.edits[index]
+        else {
+            return;
+        };
+        for (column, value) in changes {
+            match staged.iter_mut().find(|(i, _)| *i == column) {
+                Some((_, v)) => *v = value,
+                None => staged.push((column, value)),
+            }
         }
+    }
+    /// The changes pending for this row, if it has an update staged.
+    pub fn changes(&self, original: &[Value]) -> Option<&[(usize, Value)]> {
+        self.edits.iter().find_map(|e| match e {
+            Edit::Update {
+                original: o,
+                changes,
+            } if o == original => Some(changes.as_slice()),
+            _ => None,
+        })
     }
     pub fn revert_cell(&mut self, original: &[Value], column: usize) {
         for edit in &mut self.edits {
@@ -92,13 +118,8 @@ impl DraftBatch {
         self.edits.retain(|e| !matches!(e, Edit::Update { original: o, .. } | Edit::Delete { original: o } if o == original));
     }
     pub fn displayed(&self, original: &[Value], column: usize) -> Option<&Value> {
-        self.edits.iter().find_map(|e| match e {
-            Edit::Update {
-                original: o,
-                changes,
-            } if o == original => changes.iter().find(|(i, _)| *i == column).map(|(_, v)| v),
-            _ => None,
-        })
+        let changes = self.changes(original)?;
+        changes.iter().find(|(i, _)| *i == column).map(|(_, v)| v)
     }
     pub fn deleted(&self, original: &[Value]) -> bool {
         self.edits
@@ -371,5 +392,39 @@ mod tests {
         }
         b.table.columns[0].primary_key = 0;
         assert!(b.preview().is_err());
+    }
+    #[test]
+    fn staging_a_row_at_once_matches_staging_each_cell() {
+        let row = |n: i64| vec![Value::Integer(n), Value::Text(n.to_string())];
+        let mut seeded = DraftBatch {
+            table: table(),
+            edits: vec![],
+        };
+        seeded.stage_cell(row(1), 1, Value::Text("old".into()));
+        seeded.stage_delete(row(2));
+        seeded.stage_cell(row(3), 0, Value::Integer(30));
+        let pastes = [
+            (
+                row(1),
+                vec![(1, Value::Text("x".into())), (0, Value::Integer(10))],
+            ),
+            (row(2), vec![(1, Value::Text("y".into()))]),
+            (
+                row(4),
+                vec![(0, Value::Integer(40)), (0, Value::Integer(41))],
+            ),
+        ];
+        let (mut by_row, mut by_cell) = (seeded.clone(), seeded);
+        for (original, changes) in pastes {
+            for (column, value) in changes.clone() {
+                by_cell.stage_cell(original.clone(), column, value);
+            }
+            by_row.stage_changes(original, changes);
+        }
+        assert_eq!(by_row.edits, by_cell.edits);
+        // Row 2's deletion became an update; row 4's later value won.
+        assert!(!by_row.deleted(&row(2)));
+        assert_eq!(by_row.displayed(&row(4), 0), Some(&Value::Integer(41)));
+        assert_eq!(by_row.changes(&row(1)).map(<[_]>::len), Some(2));
     }
 }

@@ -331,10 +331,11 @@ impl App {
                     "Row {row} is staged for deletion; revert it before pasting"
                 ));
             }
+            // The row's pending changes, found once rather than per field.
+            let pending = drafts.and_then(|d| d.changes(original)).unwrap_or_default();
             let change = |(field, &column): (&Field, &usize)| {
-                let shown = drafts
-                    .and_then(|d| d.displayed(original, column))
-                    .unwrap_or(&original[column]);
+                let staged = pending.iter().find(|(i, _)| *i == column);
+                let shown = staged.map_or(&original[column], |(_, v)| v);
                 // A NULL takes its column's declared type; any other value keeps its own.
                 let kind = match shown {
                     Value::Null => declared_kind(&table.columns[column]),
@@ -400,11 +401,7 @@ impl App {
         self.stage(|draft| {
             for edit in edits {
                 match edit {
-                    Edit::Update { original, changes } => {
-                        for (column, value) in changes {
-                            draft.stage_cell(original.clone(), column, value);
-                        }
-                    }
+                    Edit::Update { original, changes } => draft.stage_changes(original, changes),
                     insert => draft.edits.push(insert),
                 }
             }
@@ -436,19 +433,19 @@ impl App {
             self.database.status = "Fill exceeds the 8 MiB edit budget; nothing staged".into();
             return false;
         }
+        let mut rows = std::collections::BTreeMap::<usize, Vec<(usize, Value)>>::new();
+        for (r, c) in cells {
+            rows.entry(r).or_default().push((c, value.clone()));
+        }
         let document = &self.database.document;
         let drafts = document.drafts.as_ref();
-        if cells
-            .iter()
-            .any(|&(r, _)| drafts.is_some_and(|d| d.deleted(&document.result.rows[r])))
+        if rows
+            .keys()
+            .any(|&r| drafts.is_some_and(|d| d.deleted(&document.result.rows[r])))
         {
             self.database.status =
                 "Selection includes a row staged for deletion; revert it before filling".into();
             return false;
-        }
-        let mut rows = std::collections::BTreeMap::<usize, Vec<(usize, Value)>>::new();
-        for (r, c) in cells {
-            rows.entry(r).or_default().push((c, value.clone()));
         }
         let edits = rows
             .into_iter()
