@@ -423,10 +423,7 @@ impl App {
             Some(RecordAction::Revert(col)) => self.revert_grid_draft(row, Some(col)),
             Some(RecordAction::Inspect(col)) => self.select_cell(row, col, false),
             Some(RecordAction::Edit(col)) => self.edit_record_field(row, col),
-            Some(RecordAction::Stage(col, value)) => {
-                self.stage_cell(row, col, value);
-                self.database.document.tools.inline = None;
-            }
+            Some(RecordAction::Stage(col, value)) => self.stage_inline(row, col, value),
             Some(RecordAction::Lens(col, lens)) => {
                 self.database
                     .document

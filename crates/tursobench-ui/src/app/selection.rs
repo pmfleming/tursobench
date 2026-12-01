@@ -28,6 +28,9 @@ pub(super) struct SummaryCache {
 pub(super) struct InlineEdit {
     pub row: usize,
     pub column: usize,
+    /// The record's values when editing began, so a submit after paging
+    /// moved or evicted rows never stages against a different record.
+    pub original: Vec<Value>,
     pub editor: CellEditor,
     pub focus: bool,
 }
@@ -197,6 +200,19 @@ impl App {
         cache.map_or("", |c| c.text.as_str())
     }
     /// Whether the cell is being edited in place.
+    /// Stage the in-place editor's value, unless its record is no longer the
+    /// one at its row; either way the editor closes.
+    pub(super) fn stage_inline(&mut self, row: usize, column: usize, value: Value) {
+        let Some(edit) = self.database.document.tools.inline.take() else {
+            return;
+        };
+        let rows = &self.database.document.result.rows;
+        if edit.row != row || edit.column != column || rows.get(row) != Some(&edit.original) {
+            self.database.status = "The edited record moved; edit cancelled".into();
+            return;
+        }
+        self.stage_cell(row, column, value);
+    }
     pub(super) fn editing_at(&self, row: usize, column: usize) -> bool {
         let inline = self.database.document.tools.inline.as_ref();
         inline.is_some_and(|e| e.row == row && e.column == column)
@@ -219,9 +235,13 @@ impl App {
             self.open_cell(row, column);
             return;
         };
+        let Some(original) = self.database.document.result.rows.get(row).cloned() else {
+            return;
+        };
         self.database.document.tools.inline = Some(InlineEdit {
             row,
             column,
+            original,
             editor,
             focus: true,
         });

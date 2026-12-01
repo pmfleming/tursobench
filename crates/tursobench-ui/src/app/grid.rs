@@ -377,8 +377,7 @@ impl App {
                 self.open_record_window(r, c);
             }
             GridAction::Stage(r, c, v) => {
-                self.stage_cell(r, c, v);
-                self.database.document.tools.inline = None;
+                self.stage_inline(r, c, v);
                 if let Some(id) = self.database.document.tools.grid_focus {
                     ui.ctx().memory_mut(|m| m.request_focus(id));
                 }

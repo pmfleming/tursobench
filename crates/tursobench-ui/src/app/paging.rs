@@ -328,6 +328,7 @@ impl Document {
             self.result.rows.truncate(len);
             self.inspect = self.inspect.filter(|(r, _)| *r < len);
             self.tools.detail = self.tools.detail.filter(|r| *r < len);
+            self.tools.inline = self.tools.inline.take().filter(|e| e.row < len);
             self.tools.grid_selection = self
                 .tools
                 .grid_selection
@@ -362,6 +363,10 @@ impl Document {
             .inspect
             .and_then(|(r, c)| r.checked_add_signed(delta).map(|r| (r, c)));
         self.tools.detail = self.tools.detail.and_then(|r| r.checked_add_signed(delta));
+        self.tools.inline = self.tools.inline.take().and_then(|mut e| {
+            e.row = e.row.checked_add_signed(delta)?;
+            Some(e)
+        });
         self.tools.grid_selection = self.tools.grid_selection.and_then(|mut s| {
             s.anchor.0 = s.anchor.0.checked_add_signed(delta)?;
             s.cursor.0 = s.cursor.0.checked_add_signed(delta)?;
@@ -459,6 +464,47 @@ mod tests {
         assert_eq!(document.inspect, Some((20, 0)));
         document.rebase_rows(100);
         assert_eq!(document.tools.grid_scroll.y, 4000.0);
+    }
+
+    #[test]
+    fn an_open_inline_edit_follows_its_record_and_never_stages_another() {
+        use super::super::{results::CellEditor, selection::InlineEdit};
+        let mut app = App::new(&egui::Context::default());
+        let document = &mut app.database.document;
+        document.result.rows = (0..200).map(|n| vec![Value::Integer(n)]).collect();
+        let edit = |row: usize, original: i64| InlineEdit {
+            row,
+            column: 0,
+            original: vec![Value::Integer(original)],
+            editor: CellEditor::inline(&Value::Integer(original)).unwrap(),
+            focus: false,
+        };
+        document.tools.inline = Some(edit(120, 120));
+        // Rows before the edited one are evicted: the editor moves with its record.
+        document.result.rows.drain(..100);
+        document.rebase_rows(-100);
+        let inline = document.tools.inline.as_ref().unwrap();
+        assert_eq!(inline.row, 20);
+        assert_eq!(document.result.rows[inline.row], inline.original);
+        // An earlier page arrives: the editor moves forward with its record.
+        let earlier: Vec<_> = (50..100).map(|n| vec![Value::Integer(n)]).collect();
+        document.result.rows.splice(0..0, earlier);
+        document.rebase_rows(50);
+        let inline = document.tools.inline.as_ref().unwrap();
+        assert_eq!(document.result.rows[inline.row], inline.original);
+        // Evicting the edited record closes its editor.
+        document.rebase_rows(-200);
+        assert!(document.tools.inline.is_none());
+        // A submit whose row now holds another record stages nothing.
+        app.database.document.tools.inline = Some(edit(5, 6));
+        app.stage_inline(5, 0, Value::Integer(9));
+        let document = &app.database.document;
+        assert!(document.drafts.is_none() && document.tools.inline.is_none());
+        assert!(
+            app.database.status.contains("moved"),
+            "{}",
+            app.database.status
+        );
     }
 
     #[test]
