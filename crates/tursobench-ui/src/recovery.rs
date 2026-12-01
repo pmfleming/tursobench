@@ -32,7 +32,7 @@ impl Default for Snapshot {
 }
 fn validate(s: &Snapshot) -> Result<(), String> {
     if s.version != 1
-        || s.databases.len() > 64
+        || s.databases.len() > MAX_DATABASES
         || s.databases.iter().any(|(key, docs)| {
             key.len() > 4096
                 || docs.len() > 16
@@ -107,6 +107,14 @@ fn lock(path: &Path) -> Result<std::fs::File, String> {
         .map_err(|e| format!("SQL recovery is in use: {e}"))?;
     Ok(f)
 }
+/// The most databases recovery keeps; each stays until its editors are empty
+/// or it is removed in Settings.
+const MAX_DATABASES: usize = 64;
+/// Whether `docs` holds any SQL worth restoring; a database without any
+/// gives its recovery slot back.
+fn recoverable(docs: &[Document]) -> bool {
+    docs.iter().any(|d| !d.sql.trim().is_empty())
+}
 /// The snapshot after `command`, saved to `path` when it changed; without
 /// a path it is only validated.
 fn apply(
@@ -115,9 +123,11 @@ fn apply(
     path: Option<&Path>,
 ) -> Result<Arc<Snapshot>, String> {
     let unchanged = match &command {
-        Command::Save(batch) => batch
-            .iter()
-            .all(|(key, docs)| s.databases.get(key) == Some(docs)),
+        Command::Save(batch) => batch.iter().all(|(key, docs)| {
+            s.databases
+                .get(key)
+                .map_or(!recoverable(docs), |d| d == docs)
+        }),
         Command::Clear => s.databases.is_empty(),
     };
     if unchanged {
@@ -127,6 +137,12 @@ fn apply(
     match command {
         Command::Save(batch) => next.databases.extend(batch),
         Command::Clear => next.databases.clear(),
+    }
+    next.databases.retain(|_, docs| recoverable(docs));
+    if next.databases.len() > MAX_DATABASES {
+        return Err(format!(
+            "SQL recovery keeps {MAX_DATABASES} databases; remove one in Settings to save this one"
+        ));
     }
     match path {
         Some(path) => write(path, &next)?,
@@ -205,6 +221,17 @@ impl Store {
             .get(database)
             .cloned()
             .unwrap_or_default()
+    }
+    /// Each database with saved SQL and how many editors it restores.
+    pub fn databases(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.snapshot
+            .databases
+            .iter()
+            .map(|(key, docs)| (key.as_str(), docs.len()))
+    }
+    /// Give back one database's slot, discarding its saved SQL.
+    pub fn forget(&mut self, database: &str) {
+        self.save(database.to_owned(), vec![]);
     }
     pub fn save(&mut self, database: String, docs: Vec<Document>) {
         self.pending.insert(database, docs);
@@ -312,7 +339,7 @@ mod tests {
         let mut store = Store::start_path(Some(path.clone()), || {});
         store.save("db".into(), vec![]);
         drop(store);
-        assert!(read(&path).unwrap().databases["db"].is_empty());
+        assert!(!read(&path).unwrap().databases.contains_key("db"));
         let mut store = Store::start_path(Some(path.clone()), || {});
         store.clear();
         drop(store);
@@ -327,5 +354,54 @@ mod tests {
         drop(other);
         drop(store);
         assert_eq!(std::fs::read(path).unwrap(), b"corrupt");
+    }
+}
+#[cfg(test)]
+mod slots {
+    use super::{Document, MAX_DATABASES, Store, mpsc, read};
+    #[test]
+    fn databases_without_sql_and_removed_databases_give_back_their_slots() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("recovery.json");
+        let (wake, woken) = mpsc::channel();
+        let mut store = Store::start_path(Some(path.clone()), move || {
+            let _ = wake.send(());
+        });
+        // Each save, or removal without SQL, is one command, acknowledged before the next.
+        let save = |store: &mut Store, key: &str, sql: Option<&str>| {
+            match sql {
+                Some(sql) => {
+                    let id = 1;
+                    let (sql, selection) = (sql.into(), 0..0);
+                    store.save(key.into(), vec![Document { id, sql, selection }]);
+                }
+                None => store.forget(key),
+            }
+            woken
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+            store.poll();
+        };
+        for n in 0..MAX_DATABASES {
+            save(&mut store, &format!("db{n}"), Some("SELECT 1"));
+        }
+        // Blank editors never take a slot.
+        save(&mut store, "blank", Some("  \n"));
+        assert_eq!(read(&path).unwrap().databases.len(), MAX_DATABASES);
+        assert!(store.error.is_none());
+        // A full store says how to make room, and keeps what it has.
+        save(&mut store, "extra", Some("SELECT 2"));
+        assert!(store.error.as_deref().unwrap().contains("remove one"));
+        assert_eq!(read(&path).unwrap().databases.len(), MAX_DATABASES);
+        // Removing one database, or emptying its editors, frees its slot.
+        save(&mut store, "db0", None);
+        save(&mut store, "db1", Some(""));
+        save(&mut store, "extra", Some("SELECT 2"));
+        let saved = read(&path).unwrap().databases;
+        assert_eq!(saved.len(), MAX_DATABASES - 1);
+        assert!(saved.contains_key("extra"));
+        assert!(!saved.contains_key("db0") && !saved.contains_key("db1"));
+        assert_eq!(store.databases().count(), MAX_DATABASES - 1);
+        assert!(store.error.is_none());
     }
 }

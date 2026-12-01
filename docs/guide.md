@@ -513,7 +513,9 @@ and cursor selections. Recovery is separate from preferences, in `sql-recovery.j
 under the application configuration directory (32 MiB total, 64 database entries,
 16 documents per database, 1 MiB SQL per document). Reopen a database explicitly to
 restore its editors; nothing executes and parameter values/results/table edits are
-never saved. SQL literals may contain sensitive information. Disable saving or clear
+never saved. SQL literals may contain sensitive information. A database whose editors
+are all empty gives back its entry; Settings → Queries lists each saved database with
+a button to remove it. Disable saving or clear
 saved recovery in Settings → Queries. Clearing preserves live editors; subsequent edits can
 be saved again. Errors remain visible in Settings and preserve the last good save.
 Only one application instance can write recovery at a time. A damaged/newer recovery

@@ -1,4 +1,9 @@
-use super::{App, document::Document as Editor, tiling::Kind};
+use super::{
+    App,
+    document::Document as Editor,
+    icons::{self, Icon},
+    tiling::Kind,
+};
 use crate::recovery::Document;
 use eframe::egui;
 use std::collections::BTreeMap;
@@ -151,16 +156,53 @@ impl App {
         ui.small("SQL text may contain sensitive literals. Bindings and results are not saved.");
         if ui.button("Clear saved SQL recovery").clicked() {
             self.recovery_store.clear();
-            for database in std::iter::once(&mut self.database).chain(self.parked.values_mut()) {
-                database.recovery.cleared = true;
-                database.recovery.changed = None;
-                let editors = editors(&database.documents, &database.document);
-                database.recovery.observed = saved(&editors);
-                database.recovery.revisions = revisions(&editors);
-            }
+            self.recovery_forgotten(None);
+        }
+        if let Some(scope) = self.recovery_databases(ui) {
+            self.recovery_store.forget(&scope);
+            self.recovery_forgotten(Some(&scope));
         }
         if let Some(error) = &self.recovery_store.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    }
+    /// Each database with saved SQL, by file name and editor count, with a
+    /// button to remove it; returns the database whose button was clicked.
+    fn recovery_databases(&self, ui: &mut egui::Ui) -> Option<String> {
+        let mut removed = None;
+        for (scope, count) in self.recovery_store.databases() {
+            ui.push_id(scope, |ui| {
+                ui.horizontal(|ui| {
+                    let name = std::path::Path::new(scope)
+                        .file_name()
+                        .map_or(scope.into(), |n| n.to_string_lossy());
+                    let size = egui::vec2(16.0, 16.0);
+                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let color = ui.visuals().weak_text_color();
+                    icons::paint(ui.painter(), rect, Icon::Database, color);
+                    ui.label(format!("{name} · {count}"))
+                        .on_hover_text(format!("{scope}\n{count} SQL editors saved"));
+                    let label = format!("Remove saved SQL for {name}");
+                    if icons::button(ui, Icon::Trash, &label, "").clicked() {
+                        removed = Some(scope.to_owned());
+                    }
+                });
+            });
+        }
+        removed
+    }
+    /// Recovery was cleared for `scope`, or every database: its editors as they
+    /// stand are not saved again until they change.
+    fn recovery_forgotten(&mut self, scope: Option<&str>) {
+        for database in std::iter::once(&mut self.database).chain(self.parked.values_mut()) {
+            if scope.is_some_and(|s| s != database.tools.database_scope) {
+                continue;
+            }
+            database.recovery.cleared = true;
+            database.recovery.changed = None;
+            let editors = editors(&database.documents, &database.document);
+            database.recovery.observed = saved(&editors);
+            database.recovery.revisions = revisions(&editors);
         }
     }
 }
@@ -293,5 +335,35 @@ mod tests {
         app.database.recovery.observed = super::saved(&app.recovery_views());
         app.save_recovery();
         app.poll_recovery(&ctx);
+    }
+    #[test]
+    fn settings_remove_one_database_without_saving_it_again() {
+        let (ctx, mut app) = editing("/tmp/recovery-remove.db");
+        app.database.document.set_sql("SELECT 'kept'".into());
+        app.save_recovery();
+        wait_saved(&mut app, 1);
+        use crate::app::test_ui::{control, pointer, render};
+        let size = egui::vec2(480.0, 320.0);
+        let name = "Remove saved SQL for recovery-remove.db";
+        let output = render(&ctx, size, vec![], |ui| app.recovery_settings(ui));
+        let pos = control(&output, name).center();
+        for pressed in [true, false] {
+            render(&ctx, size, pointer(pos, pressed), |ui| {
+                app.recovery_settings(ui);
+            });
+        }
+        let until = Instant::now() + Duration::from_secs(5);
+        while app.recovery_store.databases().next().is_some() {
+            assert!(Instant::now() < until);
+            app.recovery_store.poll();
+            std::thread::yield_now();
+        }
+        // The unchanged editor is not saved back until it changes.
+        assert!(app.database.recovery.cleared);
+        app.save_recovery();
+        assert!(app.recovery_store.databases().next().is_none());
+        app.database.document.set_sql("SELECT 'again'".into());
+        app.save_recovery();
+        wait_saved(&mut app, 1);
     }
 }
