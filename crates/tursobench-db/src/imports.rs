@@ -1,6 +1,6 @@
 use crate::{
     connection::{configure, failure, rollback, state, to_engine},
-    transfers::{bounded_line, decode},
+    transfers::{ROW_LIMIT, bounded_line, decode},
 };
 use serde_json::Value as Json;
 use std::{
@@ -318,7 +318,7 @@ impl Reader {
                 self.seen + 1
             )));
         }
-        if values.iter().map(Value::bytes).sum::<usize>() > 8 * 1024 * 1024 {
+        if values.iter().map(Value::bytes).sum::<usize>() > ROW_LIMIT {
             return Err(error("Import row exceeds 8 MiB"));
         }
         self.seen += 1;

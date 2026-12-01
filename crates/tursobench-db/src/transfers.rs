@@ -108,20 +108,68 @@ pub(crate) async fn export(
     Ok(outcome)
 }
 
-fn write_row(writer: &mut impl Write, row: &turso::Row, count: usize) -> Result<(), Failure> {
-    writer
-        .write_all(b"{\"record\":\"row\",\"values\":[")
-        .map_err(io)?;
-    for i in 0..count {
-        if i > 0 {
-            writer.write_all(b",").map_err(io)?;
-        }
-        cell(
-            &mut *writer,
-            from_engine(row.get_value(i).map_err(failure)?),
-        )?;
+/// The longest typed JSONL record an import reads, and the most value bytes
+/// it accepts in one decoded row. Exports refuse rows past either, so every
+/// published export imports back.
+pub(crate) const RECORD_LIMIT: usize = 16 * 1024 * 1024;
+pub(crate) const ROW_LIMIT: usize = 8 * 1024 * 1024;
+/// A writer that counts the bytes passed through it.
+struct Counted<W> {
+    inner: W,
+    bytes: usize,
+}
+impl<W: Write> Write for Counted<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let n = self.inner.write(buf)?;
+        self.bytes += n;
+        Ok(n)
     }
-    writer.write_all(b"]}\n").map_err(io)
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+fn mib(bytes: usize) -> String {
+    format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+}
+/// Writes row `number` as one record, unless an import could not read it back.
+fn write_row(
+    writer: &mut impl Write,
+    row: &turso::Row,
+    count: usize,
+    number: u64,
+) -> Result<(), Failure> {
+    let values = (0..count)
+        .map(|i| row.get_value(i).map(from_engine).map_err(failure))
+        .collect::<Result<Vec<_>, _>>()?;
+    let bytes = values.iter().map(Value::bytes).sum::<usize>();
+    if bytes > ROW_LIMIT {
+        return Err(Failure::input(format!(
+            "Row {number} holds {} of values; imports accept rows up to {}, so this export would not import back",
+            mib(bytes),
+            mib(ROW_LIMIT)
+        )));
+    }
+    let mut w = Counted {
+        inner: writer,
+        bytes: 0,
+    };
+    w.write_all(b"{\"record\":\"row\",\"values\":[")
+        .map_err(io)?;
+    for (i, value) in values.into_iter().enumerate() {
+        if i > 0 {
+            w.write_all(b",").map_err(io)?;
+        }
+        cell(&mut w, value)?;
+    }
+    w.write_all(b"]}\n").map_err(io)?;
+    if w.bytes > RECORD_LIMIT {
+        return Err(Failure::input(format!(
+            "Row {number} encodes to {}; imports read records up to {}, so this export would not import back",
+            mib(w.bytes),
+            mib(RECORD_LIMIT)
+        )));
+    }
+    Ok(())
 }
 /// Writes every row until the first output failure or cancellation; writes
 /// still drain so the reported change count and transaction stay truthful.
@@ -186,7 +234,7 @@ async fn drain(
                     "Export cancelled; preceding committed SQL is not undone",
                 ))
             } else {
-                write_row(writer, &row, rows.column_count()).err()
+                write_row(writer, &row, rows.column_count(), outcome.rows).err()
             };
         }
         if outcome.error.is_some() && stoppable {
@@ -313,10 +361,10 @@ pub(crate) async fn publish_backup(
 pub(crate) fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, Failure> {
     let mut line = Vec::new();
     reader
-        .take(16 * 1024 * 1024 + 1)
+        .take(RECORD_LIMIT as u64 + 1)
         .read_until(b'\n', &mut line)
         .map_err(io)?;
-    if line.len() > 16 * 1024 * 1024 {
+    if line.len() > RECORD_LIMIT {
         return Err(Failure::input("Import record exceeds 16 MiB"));
     }
     Ok((!line.is_empty()).then_some(line))

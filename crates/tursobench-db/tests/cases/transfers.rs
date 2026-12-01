@@ -238,3 +238,58 @@ fn sql_real_literals_are_checked_against_actual_engine_roundtrips() {
     assert!(verified > 100);
     c.close();
 }
+
+#[test]
+fn exports_publish_only_rows_that_import_back() {
+    let (dir, path) = common::database(
+        "large.db",
+        &[
+            "CREATE TABLE fits(id INTEGER PRIMARY KEY, value BLOB)",
+            "INSERT INTO fits VALUES (1, zeroblob(7340032))",
+            "CREATE TABLE copy(id INTEGER PRIMARY KEY, value BLOB)",
+            "CREATE TABLE wide(id INTEGER PRIMARY KEY, value BLOB)",
+            "INSERT INTO wide VALUES (1, zeroblob(9437184))",
+            "CREATE TABLE escaped(id INTEGER PRIMARY KEY, value TEXT)",
+            "INSERT INTO escaped VALUES (1, replace(hex(zeroblob(3145728)), '00', char(1)))",
+        ],
+    );
+    let mut c = Client::open(&path, Access::ReadWrite);
+    let mut export = |table: &str| {
+        let output = dir.path().join(format!("{table}.jsonl"));
+        let spec = common::browse(table);
+        let path = output.clone();
+        (
+            output,
+            c.run(Operation::ExportTable { path, spec })
+                .transfer
+                .unwrap(),
+        )
+    };
+    // A 9 MiB blob, and 3 MiB of text that escapes to 18 MiB, are refused.
+    for (table, reason) in [("wide", "holds 9.0 MiB"), ("escaped", "encodes to")] {
+        let (output, outcome) = export(table);
+        let error = outcome.error.expect(table).message;
+        assert!(
+            error.contains(reason) && error.contains("import back"),
+            "{error}"
+        );
+        assert!(!output.exists(), "{table}");
+    }
+    // A 7 MiB blob exports and imports back intact.
+    let (output, outcome) = export("fits");
+    assert!(outcome.error.is_none(), "{}", outcome.message);
+    let (_, imported) = import(
+        &mut c,
+        &output,
+        ImportFormat::JsonLines,
+        &[],
+        ("copy", &[]),
+        true,
+    );
+    assert!(imported.error.is_none(), "{}", imported.message);
+    assert_eq!(
+        c.sql("SELECT length(value) FROM copy").rows,
+        vec![vec![Value::Integer(7340032)]]
+    );
+    c.close();
+}

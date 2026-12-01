@@ -180,6 +180,8 @@ Streaming typed JSONL v2 uses the same cell encoding as v1, with
 `rows_expected: null` in the header and a required final exact row count. Scope is
 `complete-table` or `complete-query-result`. Imports accept v1/v2 JSONL and retained
 typed JSON v1, validate end records, and reject unknown/deferred cell kinds.
+An export holds every row to the import limits below; a row past them stops
+the export unpublished and names the row, so a published file always imports back.
 
 CSV/TSV import handles quoted delimiters, escaped quotes, multiline fields and
 unquoted NULL markers. Mapping/type choices are explicit; CSV defaults to TEXT
