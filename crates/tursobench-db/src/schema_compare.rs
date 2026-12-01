@@ -213,14 +213,20 @@ fn column_differences(desired: &SchemaObject, current: &SchemaObject) -> Vec<Str
     let mut details = vec![];
     for c in &new {
         let key = column_name(c);
-        match old.iter().find(|b| column_name(b) == key) {
+        match old
+            .iter()
+            .find(|b| column_name(b).eq_ignore_ascii_case(&key))
+        {
             None => details.push(format!("+ column {c}")),
             Some(b) if b != c => details.push(format!("~ column {key}: {b} → {c}")),
             _ => {}
         }
     }
     for c in &old {
-        if !new.iter().any(|a| column_name(a) == column_name(c)) {
+        if !new
+            .iter()
+            .any(|a| column_name(a).eq_ignore_ascii_case(&column_name(c)))
+        {
             details.push(format!("− column {c}"));
         }
     }
@@ -232,26 +238,28 @@ fn column_differences(desired: &SchemaObject, current: &SchemaObject) -> Vec<Str
     }
     details
 }
+/// Objects match by kind and by name as the engine resolves identifiers,
+/// ignoring ASCII case; each keeps its own spelling for display and DDL.
 pub fn compare(desired: &SchemaSnapshot, current: &SchemaSnapshot) -> Vec<Difference> {
-    fn map(s: &SchemaSnapshot) -> BTreeMap<(&str, &str), &SchemaObject> {
+    fn map(s: &SchemaSnapshot) -> BTreeMap<(&str, String), &SchemaObject> {
         s.objects
             .iter()
-            .map(|o| ((o.kind.as_str(), o.name.as_str()), o))
+            .map(|o| ((o.kind.as_str(), o.name.to_ascii_lowercase()), o))
             .collect()
     }
     let (source, target) = (map(desired), map(current));
-    let keys: BTreeSet<_> = source.keys().chain(target.keys()).copied().collect();
+    let keys: BTreeSet<_> = source.keys().chain(target.keys()).cloned().collect();
     keys.into_iter()
-        .map(|key| difference(key, source.get(&key).copied(), target.get(&key).copied()))
+        .map(|key| difference(key.0, source.get(&key).copied(), target.get(&key).copied()))
         .collect()
 }
 /// How one object differs; renames are never inferred.
 fn difference(
-    (kind, name): (&str, &str),
+    kind: &str,
     desired: Option<&SchemaObject>,
     current: Option<&SchemaObject>,
 ) -> Difference {
-    let (status, details, migration) = match (desired, current) {
+    let (status, mut details, migration) = match (desired, current) {
         (Some(a), Some(b)) if a.ddl == b.ddl => (Status::Identical, vec![], None),
         (Some(a), Some(b)) if kind == "table" => {
             (Status::Modified, column_differences(a, b), additions(a, b))
@@ -260,6 +268,17 @@ fn difference(
         (Some(a), None) => (Status::Added, vec![], a.ddl.as_deref().and_then(draft_ddl)),
         _ => (Status::Removed, vec![], None),
     };
+    if let (Some(a), Some(b)) = (desired, current)
+        && a.name != b.name
+    {
+        details.insert(
+            0,
+            format!(
+                "Name spelled {} in the desired schema, {} in the target",
+                a.name, b.name
+            ),
+        );
+    }
     let guidance = (status != Status::Identical && migration.is_none()).then(|| {
         if status == Status::Removed {
             "Manual removal: verify dependencies and retained data. Renames are never inferred from added/removed pairs.".into()
@@ -267,9 +286,12 @@ fn difference(
             "Manual rebuild/change: define explicit old-to-new data mapping; validate conversions/defaults and NOT NULL/UNIQUE/CHECK/FK constraints; preserve indexes, views and triggers; copy and verify rows in a reviewed transaction; validate foreign keys before publication. No executable rebuild is inferred.".into()
         }
     });
+    let name = desired
+        .or(current)
+        .map_or_else(String::new, |o| o.name.clone());
     Difference {
         kind: kind.into(),
-        name: name.into(),
+        name,
         status,
         details,
         migration,

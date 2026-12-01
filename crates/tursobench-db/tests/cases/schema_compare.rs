@@ -166,3 +166,39 @@ fn migration_checks_schema_in_transaction_and_rolls_back_failed_batches() {
     );
     c.close();
 }
+
+#[test]
+fn objects_and_columns_match_ignoring_ascii_case_and_keep_their_spelling() {
+    // Turso writes names lowercase; files from other SQLite tools keep their case.
+    let snapshot = |name: &str, ddl: &str| SchemaSnapshot {
+        version: 1,
+        objects: vec![tursobench_core::SchemaObject {
+            kind: "table".into(),
+            name: name.into(),
+            table: name.into(),
+            ddl: Some(ddl.into()),
+        }],
+    };
+    let differences = compare(
+        &snapshot(
+            "Users",
+            "CREATE TABLE Users(id INTEGER PRIMARY KEY, Name TEXT, email TEXT)",
+        ),
+        &snapshot(
+            "users",
+            "CREATE TABLE users(id INTEGER PRIMARY KEY, name TEXT)",
+        ),
+    );
+    // One modified table, not an addition whose CREATE collides with a removal.
+    assert_eq!(differences.len(), 1, "{differences:?}");
+    let users = &differences[0];
+    assert_eq!(
+        (users.name.as_str(), users.status),
+        ("Users", Status::Modified)
+    );
+    assert!(users.details[0].contains("Users") && users.details[0].contains("users"));
+    // `Name` and `name` are one column, respelled; only `email` is new.
+    let changed: Vec<_> = users.details[1..].iter().map(String::as_str).collect();
+    let respelled = "~ column Name: name TEXT → Name TEXT";
+    assert_eq!(changed, [respelled, "+ column email TEXT"]);
+}

@@ -370,7 +370,7 @@ impl Compared {
             if let Some(ddl) = snapshot
                 .objects
                 .iter()
-                .find(|o| o.kind == d.kind && o.name == d.name)
+                .find(|o| o.kind == d.kind && o.name.eq_ignore_ascii_case(&d.name))
                 .and_then(|o| o.ddl.as_deref())
             {
                 ui.collapsing(label, |ui| {
