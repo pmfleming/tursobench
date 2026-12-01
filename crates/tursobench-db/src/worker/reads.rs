@@ -33,12 +33,12 @@ impl<'a> Worker<'a> {
             page: true,
             ..Budget::default()
         };
-        let (table, sql, parameters) = browse::page(self.browse, spec).await?;
+        let (table, sql, parameters) = browse::page(self.browse, &self.tables, spec).await?;
         self.output.send(ticket, EventKind::Table(table));
         Ok(Query::new(self.browse, sql, parameters.into(), budget))
     }
     pub(super) async fn count_filtered(&self, spec: &Browse) -> Result<Query<'a>, Failure> {
-        let (sql, parameters) = browse::count(self.browse, spec).await?;
+        let (sql, parameters) = browse::count(self.browse, &self.tables, spec).await?;
         Ok(Query::read(self.browse, sql, parameters.into()))
     }
     pub(super) async fn lookup(
@@ -47,7 +47,7 @@ impl<'a> Worker<'a> {
         table: &str,
         keys: Vec<(String, Value)>,
     ) -> Result<Query<'a>, Failure> {
-        let table = browse::describe(self.browse, table).await?;
+        let table = self.tables.describe(self.browse, table).await?;
         let (sql, parameters) = inspection::lookup_sql(&table, keys)?;
         self.output.send(ticket, EventKind::Table(table));
         Ok(Query::read(self.browse, sql, parameters.into()))
@@ -71,7 +71,7 @@ impl<'a> Worker<'a> {
                 "Relationship metadata changed; refresh the schema"
             }));
         }
-        let parent = browse::describe(self.browse, &key.target).await?;
+        let parent = self.tables.describe(self.browse, &key.target).await?;
         if peek {
             return self.peek(&parent, &key, values);
         }
@@ -123,7 +123,7 @@ impl<'a> Worker<'a> {
         &self,
         request: &crate::profile::Request,
     ) -> Result<Query<'a>, Failure> {
-        let table = browse::describe(self.browse, &request.table).await?;
+        let table = self.tables.describe(self.browse, &request.table).await?;
         let stddev = self.browse.prepare("SELECT stddev(1)").await.is_ok();
         let sql = crate::profile::query(&table, request, stddev)?;
         Ok(Query::read(self.browse, sql, vec![].into()))

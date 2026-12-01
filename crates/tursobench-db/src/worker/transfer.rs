@@ -82,7 +82,8 @@ impl Worker<'_> {
         spec.offset = 0;
         spec.options.cursor = None;
         spec.options.reverse = false;
-        let (_, mut text, parameters) = crate::browse::page(self.browse, spec).await?;
+        let (_, mut text, parameters) =
+            crate::browse::page(self.browse, &self.tables, spec).await?;
         let end = text
             .rfind(" LIMIT ")
             .ok_or_else(|| Failure::input("Invalid controlled export query"))?;

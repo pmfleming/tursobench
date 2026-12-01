@@ -38,7 +38,7 @@ fn stamp(path: &Path) -> Result<Option<Stamp>, Failure> {
         changed,
     }))
 }
-async fn schema_version(c: &turso::Connection) -> Result<i64, Failure> {
+pub(crate) async fn schema_version(c: &turso::Connection) -> Result<i64, Failure> {
     match crate::connection::pragma(c, "PRAGMA schema_version").await? {
         Some(turso::Value::Integer(version)) => Ok(version),
         Some(_) => Err(Failure::input("Invalid schema version")),

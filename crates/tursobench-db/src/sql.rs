@@ -403,8 +403,19 @@ pub(crate) fn validate_coordinated(sql: &str) -> Result<(), Failure> {
     }
 }
 
-/// The inline INTEGER PRIMARY KEY (except DESC) aliases rowid and cannot be NULL.
-pub(crate) fn inline_rowid_key(ddl: &str) -> Option<String> {
+/// What one parse of a CREATE TABLE statement says about its table.
+#[derive(Default)]
+pub(crate) struct TableFacts {
+    /// Each column's declared type, by lowercase column name.
+    pub types: BTreeMap<String, String>,
+    /// The inline INTEGER PRIMARY KEY (except DESC), which aliases rowid and
+    /// cannot be NULL.
+    pub rowid_key: Option<String>,
+    /// From the statement's structure, not text matches.
+    pub has_rowid: bool,
+}
+/// The facts of `ddl`, or defaults when it is not a CREATE TABLE with columns.
+pub(crate) fn table_facts(ddl: &str) -> TableFacts {
     use turso_parser::ast::{ColumnConstraint, CreateTableBody, SortOrder, Stmt};
     let Some(Cmd::Stmt(Stmt::CreateTable {
         body: CreateTableBody::ColumnsAndConstraints {
@@ -413,37 +424,39 @@ pub(crate) fn inline_rowid_key(ddl: &str) -> Option<String> {
         ..
     })) = first_command(ddl)
     else {
-        return None;
+        return TableFacts::default();
     };
-    if options.contains_without_rowid() {
-        return None;
-    }
-    columns
+    let has_rowid = !options.contains_without_rowid();
+    let aliases_rowid = |c: &turso_parser::ast::ColumnDefinition| {
+        c.col_type
+            .as_ref()
+            .is_some_and(|t| t.name.eq_ignore_ascii_case("INTEGER") && t.size.is_none())
+            && c.constraints.iter().any(|c| {
+                matches!(
+                    c.constraint,
+                    ColumnConstraint::PrimaryKey {
+                        order: None | Some(SortOrder::Asc),
+                        ..
+                    }
+                )
+            })
+    };
+    let rowid_key = columns
+        .iter()
+        .find(|c| has_rowid && aliases_rowid(c))
+        .map(|c| c.col_name.as_str().to_owned());
+    let types = columns
         .into_iter()
-        .find(|c| {
+        .filter_map(|c| {
             c.col_type
-                .as_ref()
-                .is_some_and(|t| t.name.eq_ignore_ascii_case("INTEGER") && t.size.is_none())
-                && c.constraints.iter().any(|c| {
-                    matches!(
-                        c.constraint,
-                        ColumnConstraint::PrimaryKey {
-                            order: None | Some(SortOrder::Asc),
-                            ..
-                        }
-                    )
-                })
+                .map(|t| (c.col_name.as_str().to_ascii_lowercase(), t.to_string()))
         })
-        .map(|c| c.col_name.as_str().to_owned())
-}
-
-/// Conservatively establish physical row identity from the matching engine parser.
-pub(crate) fn has_rowid(ddl: &str) -> bool {
-    use turso_parser::ast::{CreateTableBody, Stmt};
-    matches!(first_command(ddl),
-        Some(Cmd::Stmt(Stmt::CreateTable {
-            body: CreateTableBody::ColumnsAndConstraints { options, .. }, ..
-        })) if !options.contains_without_rowid())
+        .collect();
+    TableFacts {
+        types,
+        rowid_key,
+        has_rowid,
+    }
 }
 
 /// Check the pinned engine's numeric conversion before publishing a supposedly lossless SQL literal.
@@ -463,23 +476,6 @@ pub fn checked_real_literal(n: f64) -> Result<String, Failure> {
     Err(Failure::input(
         "Turso 0.8.3 cannot reload this real literal exactly; use typed JSON/JSONL",
     ))
-}
-pub(crate) fn declared_types(ddl: &str) -> BTreeMap<String, String> {
-    use turso_parser::ast::{CreateTableBody, Stmt};
-    let Some(Cmd::Stmt(Stmt::CreateTable {
-        body: CreateTableBody::ColumnsAndConstraints { columns, .. },
-        ..
-    })) = first_command(ddl)
-    else {
-        return BTreeMap::new();
-    };
-    columns
-        .into_iter()
-        .filter_map(|c| {
-            c.col_type
-                .map(|t| (c.col_name.as_str().to_ascii_lowercase(), t.to_string()))
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -518,14 +514,20 @@ mod tests {
     }
     #[test]
     fn rowid_capability_uses_structure_not_text_matches() {
-        assert!(super::has_rowid(
-            "CREATE TABLE t(id INTEGER PRIMARY KEY, x TEXT DEFAULT 'WITHOUT ROWID')"
-        ));
-        assert!(!super::has_rowid(
-            "CREATE TABLE t(id TEXT PRIMARY KEY) WITHOUT ROWID"
-        ));
-        assert!(!super::has_rowid("CREATE VIEW t AS SELECT 1"));
-        assert!(!super::has_rowid("invalid schema"));
+        let facts = super::table_facts(
+            "CREATE TABLE t(Id INTEGER PRIMARY KEY, x TEXT DEFAULT 'WITHOUT ROWID')",
+        );
+        assert!(facts.has_rowid);
+        assert_eq!(facts.rowid_key.as_deref(), Some("Id"));
+        assert_eq!(facts.types["id"], "INTEGER");
+        let facts = super::table_facts("CREATE TABLE t(id INTEGER PRIMARY KEY) WITHOUT ROWID");
+        assert!(!facts.has_rowid && facts.rowid_key.is_none());
+        let facts = super::table_facts("CREATE TABLE t(id INTEGER PRIMARY KEY DESC)");
+        assert!(facts.has_rowid && facts.rowid_key.is_none());
+        for ddl in ["CREATE VIEW t AS SELECT 1", "invalid schema"] {
+            let facts = super::table_facts(ddl);
+            assert!(!facts.has_rowid && facts.types.is_empty());
+        }
     }
     #[test]
     fn cursor_statements_survive_unrelated_errors_and_scripts_keep_triggers() {

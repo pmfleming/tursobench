@@ -137,6 +137,7 @@ pub(super) async fn worker(
         dirty_data: false,
         dirty_schema: false,
         assistant: None,
+        tables: Default::default(),
     };
     let backup = worker.serve(ticket, &rx, &mut watch).await;
     drop(worker);
@@ -174,6 +175,8 @@ struct Worker<'a> {
     dirty_data: bool,
     dirty_schema: bool,
     assistant: Option<Connection>,
+    /// Table descriptors reused across pages until the schema changes.
+    tables: crate::browse::Descriptors,
 }
 impl<'a> Worker<'a> {
     /// Answers requests until close, returning a prepared backup to publish

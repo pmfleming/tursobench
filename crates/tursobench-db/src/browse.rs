@@ -18,10 +18,11 @@ impl Declaration {
             t.style == crate::sql::TokenStyle::Keyword
                 && ddl[t.range.clone()].trim().eq_ignore_ascii_case("COLLATE")
         });
+        let facts = crate::sql::table_facts(ddl);
         Self {
-            types: crate::sql::declared_types(ddl),
-            rowid_key: crate::sql::inline_rowid_key(ddl),
-            has_rowid: crate::sql::has_rowid(ddl),
+            types: facts.types,
+            rowid_key: facts.rowid_key,
+            has_rowid: facts.has_rowid,
             binary_collations: !collates,
         }
     }
@@ -116,6 +117,30 @@ pub(crate) async fn describe(c: &Connection, name: &str) -> Result<Table, Failur
     })
 }
 
+/// Table descriptors a session has read, each kept for the schema version it
+/// was read at; any DDL, here or from another connection, bumps the version
+/// and the next request reads the table again.
+#[derive(Default)]
+pub(crate) struct Descriptors(std::cell::RefCell<std::collections::HashMap<String, (i64, Table)>>);
+impl Descriptors {
+    /// The most descriptors kept; past it the cache starts over.
+    const LIMIT: usize = 64;
+    pub(crate) async fn describe(&self, c: &Connection, name: &str) -> Result<Table, Failure> {
+        let version = crate::observe::schema_version(c).await?;
+        if let Some((read_at, table)) = self.0.borrow().get(name)
+            && *read_at == version
+        {
+            return Ok(table.clone());
+        }
+        let table = describe(c, name).await?;
+        let mut tables = self.0.borrow_mut();
+        if tables.len() >= Self::LIMIT {
+            tables.clear();
+        }
+        tables.insert(name.to_owned(), (version, table.clone()));
+        Ok(table)
+    }
+}
 struct Predicates<'a> {
     table: &'a Table,
     params: Vec<Value>,
@@ -418,15 +443,20 @@ fn browse_sql(
 /// The page query for `spec`, with the table it reads.
 pub(crate) async fn page(
     c: &Connection,
+    tables: &Descriptors,
     spec: Browse,
 ) -> Result<(Table, String, Vec<Value>), Failure> {
-    let table = describe(c, &spec.table).await?;
+    let table = tables.describe(c, &spec.table).await?;
     let relation = relationship(c, &table, &spec).await?;
     let (sql, parameters) = browse_sql(&table, spec, relation)?;
     Ok((table, sql, parameters))
 }
-pub(crate) async fn count(c: &Connection, spec: &Browse) -> Result<(String, Vec<Value>), Failure> {
-    let table = describe(c, &spec.table).await?;
+pub(crate) async fn count(
+    c: &Connection,
+    tables: &Descriptors,
+    spec: &Browse,
+) -> Result<(String, Vec<Value>), Failure> {
+    let table = tables.describe(c, &spec.table).await?;
     let relation = relationship(c, &table, spec).await?;
     count_sql(&table, spec, relation)
 }
@@ -495,5 +525,34 @@ mod tests {
             }
             assert!(!plan.to_uppercase().contains("TEMP B-TREE"), "{plan}");
         }
+    }
+    #[tokio::test]
+    async fn descriptors_are_reused_until_the_schema_version_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = turso::Builder::new_local(dir.path().join("cache.db").to_str().unwrap())
+            .build()
+            .await
+            .unwrap();
+        let c = db.connect().unwrap();
+        c.execute("CREATE TABLE t(id INTEGER PRIMARY KEY)", ())
+            .await
+            .unwrap();
+        let tables = super::Descriptors::default();
+        tables.describe(&c, "t").await.unwrap();
+        // Mark the cached copy: a hit returns it without reading the table again.
+        tables
+            .0
+            .borrow_mut()
+            .get_mut("t")
+            .unwrap()
+            .1
+            .binary_collations = false;
+        assert!(!tables.describe(&c, "t").await.unwrap().binary_collations);
+        c.execute("ALTER TABLE t ADD COLUMN v TEXT", ())
+            .await
+            .unwrap();
+        let fresh = tables.describe(&c, "t").await.unwrap();
+        assert!(fresh.binary_collations);
+        assert_eq!(fresh.columns.len(), 2);
     }
 }

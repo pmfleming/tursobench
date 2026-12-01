@@ -531,3 +531,28 @@ fn coordinated_policy_covers_single_script_and_export_before_execution() {
     assert_eq!(item(&mut app), "initial");
     app.close();
 }
+
+#[test]
+fn browse_reuses_table_metadata_until_any_connection_changes_the_schema() {
+    use tursobench_core::Access;
+    let (_dir, path) = fixture();
+    let (mut writer, _) = Peer::start(&path, "writer");
+    let mut app = common::Client::open(&path, Access::ReadWrite);
+    let columns = |app: &mut common::Client| {
+        let (table, result) = app.browse("items", 0);
+        assert_eq!(result.columns.len(), table.columns.len());
+        table
+            .columns
+            .into_iter()
+            .map(|c| c.name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(columns(&mut app), ["id", "value"]);
+    assert_eq!(columns(&mut app), ["id", "value"]);
+    writer.ok("ALTER TABLE items ADD COLUMN external INTEGER");
+    assert!(external_change(&app, true));
+    assert_eq!(columns(&mut app), ["id", "value", "external"]);
+    app.sql("ALTER TABLE items ADD COLUMN own TEXT");
+    assert_eq!(columns(&mut app), ["id", "value", "external", "own"]);
+    app.close();
+}
