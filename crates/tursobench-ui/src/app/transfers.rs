@@ -6,6 +6,14 @@ use tursobench_core::{
 };
 use tursobench_db::Operation;
 
+/// What a preview reads: a response for other settings no longer describes the input.
+#[derive(Clone, PartialEq)]
+struct PreviewSettings {
+    path: String,
+    format: ImportFormat,
+    kinds: Vec<InputKind>,
+    null_marker: String,
+}
 pub(super) struct State {
     pub ticket: Option<Ticket>,
     open: bool,
@@ -17,6 +25,8 @@ pub(super) struct State {
     mapping: Vec<String>,
     preview: Option<ImportPreview>,
     preview_current: bool,
+    /// The settings of the preview in flight, which its response must still match.
+    requested: Option<PreviewSettings>,
     table: Option<Table>,
     source: Option<Browse>,
     query: Option<(String, Bindings)>,
@@ -37,6 +47,7 @@ impl Default for State {
             mapping: vec![],
             preview: None,
             preview_current: false,
+            requested: None,
             table: None,
             source: None,
             query: None,
@@ -143,13 +154,25 @@ impl State {
             enabled && !self.input.is_empty(),
             "Preview first 10 rows",
         )
-        .then(|| Operation::PreviewImport {
-            path: self.input.clone().into(),
+        .then(|| {
+            let settings = self.settings();
+            self.requested = Some(settings.clone());
+            Operation::PreviewImport {
+                path: settings.path.into(),
+                format: settings.format,
+                kinds: settings.kinds,
+                null_marker: settings.null_marker,
+            }
+        });
+        self.import_preview_ui(ui, enabled, writable).or(preview)
+    }
+    fn settings(&self) -> PreviewSettings {
+        PreviewSettings {
+            path: self.input.clone(),
             format: self.format,
             kinds: self.kinds.clone(),
             null_marker: self.null_marker.clone(),
-        });
-        self.import_preview_ui(ui, enabled, writable).or(preview)
+        }
     }
     fn delimited(&self) -> bool {
         matches!(self.format, ImportFormat::Csv | ImportFormat::Tsv)
@@ -229,6 +252,11 @@ impl State {
     /// A preview with new columns maps each onto the visible table column of
     /// the same name, ignoring case; the mapping is kept for the same columns.
     fn preview_loaded(&mut self, preview: ImportPreview) {
+        if self.requested.take() != Some(self.settings()) {
+            self.preview_current = false;
+            self.message = "Import settings changed during the preview; preview again".into();
+            return;
+        }
         if self
             .preview
             .as_ref()
@@ -388,5 +416,47 @@ impl App {
         if let Some(operation) = operation {
             self.transfer_request(operation);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ImportFormat, ImportPreview, State};
+
+    fn preview() -> ImportPreview {
+        ImportPreview {
+            columns: vec!["id".into()],
+            rows: vec![],
+            scope: "first rows".into(),
+        }
+    }
+
+    #[test]
+    fn a_preview_of_settings_changed_while_it_ran_is_discarded() {
+        let mut state = State {
+            input: "a.jsonl".into(),
+            ..Default::default()
+        };
+        for change in [
+            |s: &mut State| s.input = "b.jsonl".into(),
+            |s: &mut State| s.format = ImportFormat::Csv,
+            |s: &mut State| s.null_marker = "NULL".into(),
+        ] {
+            let mut state = State {
+                requested: Some(state.settings()),
+                input: state.input.clone(),
+                ..Default::default()
+            };
+            change(&mut state);
+            state.preview_loaded(preview());
+            assert!(!state.preview_current && state.preview.is_none());
+            assert!(state.message.contains("preview again"), "{}", state.message);
+        }
+        state.requested = Some(state.settings());
+        state.preview_loaded(preview());
+        assert!(state.preview_current && state.preview.is_some());
+        // A response nobody asked for is not current either.
+        state.preview_loaded(preview());
+        assert!(!state.preview_current);
     }
 }
