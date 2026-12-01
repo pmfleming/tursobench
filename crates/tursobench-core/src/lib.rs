@@ -425,12 +425,30 @@ pub struct Browse {
     pub descending: bool,
     pub filters: Vec<Filter>,
 }
+impl Browse {
+    /// The columns rows are ordered by, each once: the chosen sorts, then the
+    /// table's key columns. A seek cursor needs only these columns' values.
+    pub fn order(&self, table: &Table) -> Vec<(usize, bool)> {
+        let sorts = self.sort.map(|i| (i, self.descending)).into_iter();
+        let sorts = sorts.chain(self.options.sorts.iter().copied());
+        let keys = table.keys().into_iter().map(|i| (i, self.descending));
+        let mut order: Vec<(usize, bool)> = Vec::new();
+        for (i, desc) in sorts.chain(keys) {
+            if !order.iter().any(|(col, _)| *col == i) {
+                order.push((i, desc));
+            }
+        }
+        order
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct BrowseOptions {
     pub sorts: Vec<(usize, bool)>,
     pub predicate: Option<Box<FilterExpr>>,
-    /// Original retained row used to seek in the same filter/order generation.
+    /// The retained boundary row a page seeks from, in the same filter/order
+    /// generation; only its order columns (see [`Browse::order`]) are read,
+    /// so the others may be NULL.
     pub cursor: Option<Vec<Value>>,
     pub reverse: bool,
     pub tail: bool,

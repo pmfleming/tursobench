@@ -215,29 +215,17 @@ pub(crate) fn supports_seek(table: &Table) -> bool {
         && keys.iter().all(|i| table.columns[*i].not_null)
 }
 fn order_columns(table: &Table, spec: &Browse) -> Result<Vec<(usize, bool)>, Failure> {
-    let mut order = Vec::new();
-    if let Some(i) = spec.sort {
-        order.push((i, spec.descending));
-    }
-    for &(i, desc) in &spec.options.sorts {
-        if !order.iter().any(|(col, _)| *col == i) {
-            order.push((i, desc));
-        }
-    }
-    if order.len() > 8 {
+    let sorts = spec.options.sorts.iter().map(|(col, _)| *col);
+    let mut sorts: Vec<_> = spec.sort.into_iter().chain(sorts).collect();
+    sorts.sort_unstable();
+    sorts.dedup();
+    if sorts.len() > 8 {
         return Err(Failure::input("Sort exceeds eight columns"));
     }
-    for i in table.keys() {
-        if !order.iter().any(|(col, _)| *col == i) {
-            order.push((i, spec.descending));
-        }
+    if sorts.last().is_some_and(|&i| i >= table.columns.len()) {
+        return Err(Failure::input("Invalid sort column"));
     }
-    for (i, _) in &order {
-        if *i >= table.columns.len() {
-            return Err(Failure::input("Invalid sort column"));
-        }
-    }
-    Ok(order)
+    Ok(spec.order(table))
 }
 fn filtered<'a>(
     table: &'a Table,

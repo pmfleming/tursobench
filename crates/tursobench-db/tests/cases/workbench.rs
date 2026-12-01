@@ -82,11 +82,13 @@ fn seek_paging_grouped_filters_counts_and_reference_pages_are_complete() {
     let mut spec = common::browse("c");
     spec.options.relation = Some(Box::new((key, vec![Value::Integer(1)])));
     let first = client.run(Operation::Browse(spec.clone())).result;
-    spec.options.cursor = first.rows.last().cloned();
+    // A cursor carries only its order columns, here the key.
+    let sparse = |row: &Vec<Value>| vec![row[0].clone(), Value::Null, Value::Null];
+    spec.options.cursor = first.rows.last().map(sparse);
     spec.offset = 100;
     let second = client.run(Operation::Browse(spec.clone())).result;
     assert_eq!(second.rows[0][0], Value::Integer(101));
-    spec.options.cursor = second.rows.first().cloned();
+    spec.options.cursor = second.rows.first().map(sparse);
     spec.options.reverse = true;
     spec.offset = 0;
     let mut previous = client.run(Operation::Browse(spec.clone())).result.rows;

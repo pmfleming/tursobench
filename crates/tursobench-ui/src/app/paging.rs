@@ -1,6 +1,6 @@
 use super::{App, View, document::Document};
 use std::collections::VecDeque;
-use tursobench_core::{Delivery, Event, EventKind, ResultSet, Table, Ticket, Value};
+use tursobench_core::{Browse, Delivery, Event, EventKind, ResultSet, Table, Ticket, Value};
 use tursobench_db::Operation;
 
 pub(super) const PAGE_BYTES: usize = 512 * 1024;
@@ -65,6 +65,20 @@ fn seekable(table: &Table) -> bool {
         && !keys.is_empty()
         && keys.len() <= 8
         && keys.iter().all(|i| table.columns[*i].not_null)
+}
+/// Where a keyed table's next page continues from `row`: its order columns'
+/// values, other columns NULL and never cloned. None when the table cannot
+/// seek or an order value is deferred, and paging falls back to offsets.
+fn seek_cursor(spec: &Browse, table: Option<&Table>, row: &[Value]) -> Option<Vec<Value>> {
+    let table = table.filter(|t| seekable(t))?;
+    let mut cursor = vec![Value::Null; row.len()];
+    for (i, _) in spec.order(table) {
+        match row.get(i)? {
+            Value::Deferred(_) => return None,
+            value => cursor[i] = value.clone(),
+        }
+    }
+    Some(cursor)
 }
 /// What a page event reports went wrong: the table's schema changed, the read
 /// failed, or the page arrived incomplete.
@@ -138,12 +152,8 @@ impl App {
         let fetch_rows = fetch_rows(self.limits().row_limit);
         let start = spec.offset;
         let rows = &document.result.rows;
-        // A keyed table continues from its boundary row, once that row is fully loaded.
         let edge = if previous { rows.first() } else { rows.last() };
-        let cursor = edge.filter(|row| {
-            document.table.as_ref().is_some_and(seekable)
-                && !row.iter().any(|v| matches!(v, Value::Deferred(_)))
-        });
+        let cursor = edge.and_then(|row| seek_cursor(&spec, document.table.as_ref(), row));
         spec.offset = if previous {
             start.saturating_sub(fetch_rows)
         } else {
@@ -158,7 +168,7 @@ impl App {
             fetch_rows
         };
         options.page_bytes = PAGE_BYTES;
-        options.cursor = cursor.cloned();
+        options.cursor = cursor;
         let (offset, reverse, tail) = (spec.offset, options.reverse, options.tail);
         let Some(outcome) = self.database.request(Operation::Browse(spec)) else {
             return;
@@ -576,5 +586,44 @@ mod tests {
             assert_eq!(document.result.rows, vec![vec![Value::Integer(7)]]);
             assert_eq!((document.result.current, pages.end), (Some(owner), None));
         }
+    }
+
+    #[test]
+    fn a_seek_cursor_holds_only_order_columns_and_ignores_other_deferred_values() {
+        use tursobench_core::{Browse, DeferredCell, LargeKind, TableColumn};
+        let column = |name: &str, primary_key| TableColumn {
+            name: name.into(),
+            declared_type: String::new(),
+            not_null: primary_key > 0,
+            primary_key,
+            hidden: 0,
+            default_sql: None,
+        };
+        let table = Table {
+            name: "t".into(),
+            columns: vec![column("id", 1), column("name", 0), column("data", 0)],
+            is_table: true,
+            has_rowid: true,
+            binary_collations: true,
+        };
+        let deferred = Value::Deferred(Box::new(DeferredCell {
+            handle: None,
+            kind: LargeKind::Blob,
+            bytes: 1 << 20,
+            head: vec![],
+        }));
+        let row = vec![Value::Integer(7), Value::Text("a".into()), deferred];
+        let mut spec = super::super::first_page("t".into());
+        let cursor = |spec: &Browse| super::seek_cursor(spec, Some(&table), &row);
+        // Ordered by the key alone, the blob is neither needed nor copied.
+        let expected = vec![Value::Integer(7), Value::Null, Value::Null];
+        assert_eq!(cursor(&spec), Some(expected));
+        spec.sort = Some(1);
+        let expected = vec![Value::Integer(7), Value::Text("a".into()), Value::Null];
+        assert_eq!(cursor(&spec), Some(expected));
+        // Ordered by the deferred column, paging falls back to offsets.
+        spec.options.sorts.push((2, false));
+        assert_eq!(cursor(&spec), None);
+        assert_eq!(super::seek_cursor(&spec, None, &row), None);
     }
 }
