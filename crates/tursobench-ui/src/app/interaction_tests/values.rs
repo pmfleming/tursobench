@@ -88,6 +88,40 @@ fn copied(output: &egui::FullOutput) -> Vec<String> {
 }
 
 #[test]
+fn the_play_control_reads_deferred_audio_and_can_stop_before_playback() {
+    let (_dir, ctx, mut app) = super::accessible(
+        &[
+            "CREATE TABLE v(id INTEGER PRIMARY KEY, wav BLOB)",
+            "INSERT INTO v VALUES
+                (1, CAST(X'524946460000000057415645' || zeroblob(70000) AS BLOB)),
+                (2, X'00000102')",
+        ],
+        "v",
+    );
+    app.open_value(1, 1);
+    assert!(!super::label_exists(&draw(&mut app, &ctx), "Play audio"));
+
+    app.open_value(0, 1);
+    settle_value(&mut app, &ctx, |a| view(a).byte(100).is_some());
+    assert!(matches!(app.field_value(0, 1), Some(Value::Deferred(_))));
+    assert!(view(&app).loaded.is_none());
+
+    // Hold off on polling database events until Stop has canceled the playback.
+    super::click_control(&mut app, &ctx, "Play audio");
+    assert!(app.value_audio.is_some());
+    assert_eq!(view(&app).pending, Some(crate::app::value::Want::Load));
+    super::click_control(&mut app, &ctx, "Stop audio");
+    assert!(app.value_audio.is_none());
+
+    settle_value(&mut app, &ctx, |a| view(a).loaded.is_some());
+    assert!(
+        app.value_audio.is_none(),
+        "a late load does not start playback"
+    );
+    assert!(super::label_exists(&draw(&mut app, &ctx), "Play audio"));
+}
+
+#[test]
 fn a_deferred_value_pages_finds_copies_and_saves_by_handle() {
     let (dir, ctx, mut app, bytes) = deferred();
     unfocus(&mut app, &ctx);

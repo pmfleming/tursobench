@@ -84,6 +84,7 @@ pub struct App {
     picker: Option<std::sync::mpsc::Receiver<files::PickResult>>,
     databases: databases::Chooser,
     quit: bool,
+    value_audio: Option<value::Audio>,
     #[cfg(test)]
     first_cell_rect: Option<egui::Rect>,
     #[cfg(test)]
@@ -160,6 +161,7 @@ impl App {
             store,
             picker: None,
             quit: false,
+            value_audio: None,
             #[cfg(test)]
             first_cell_rect: None,
             #[cfg(test)]
@@ -516,6 +518,7 @@ impl App {
         self.profile_ui(ui.ctx());
         self.admin_ui(ui.ctx());
         self.comparison_ui(ui.ctx());
+        self.stop_hidden_value_audio(ui.ctx());
         // Observe edits made during this frame so only pending saves schedule a wakeup.
         self.poll_recovery(ui.ctx());
     }

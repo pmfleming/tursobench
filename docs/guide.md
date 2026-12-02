@@ -264,6 +264,11 @@ or with no backing, a warning icon says why it cannot be loaded.
 header is the field's own row: back, name, summary, the lenses, find, copy as
 (hex, Base64, SQL literal, text, C array, or the image) and save to file. Esc
 or the back chevron returns; the ribbon's record stepper stays on the same field.
+
+For WAV, FLAC, MP3, AIFF and Ogg audio, use **Play audio** in the value header.
+Playback uses PipeWire's `pw-play` and supports values up to 16 MiB. **Stop
+audio**, closing the value or playing a different field stops playback.
+
 The hex lens pages a large value from the session in 64 KiB chunks and keeps 16
 of them, with offsets, characters, a selection, and a footer reading the bytes
 at the cursor as numbers in either byte order. Click the footer's offset, or

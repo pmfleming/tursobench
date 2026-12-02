@@ -32,6 +32,7 @@ enum Header {
     CopyImage,
     Save(&'static str),
     Load,
+    Audio,
 }
 
 /// What the hex lens's menu asked for.
@@ -73,6 +74,7 @@ impl App {
         self.value_open() && self.database.document.kind != crate::app::tiling::Kind::Data
     }
     pub(in crate::app) fn close_value(&mut self) {
+        self.stop_value_audio();
         self.database.document.tools.values.view = None;
         self.database.document.tools.values.idle();
     }
@@ -151,6 +153,7 @@ impl App {
         self.poll_value_save();
         self.poll_value_load();
         self.poll_value_copy();
+        self.poll_value_audio(ui.ctx());
         let Some(offer) = self.value_lens(ui.ctx()) else {
             self.close_value();
             return;
@@ -233,6 +236,16 @@ impl App {
             action = Some(Header::Save(offer.kind.extension()));
         }
         action = Self::copy_menu(ui, slot(0.0), lens == Lens::Image).or(action);
+        if super::audio::playable(offer.kind) {
+            let (icon, label) = if self.value_audio_active() {
+                (Icon::Stop, "Stop audio")
+            } else {
+                (Icon::Run, "Play audio")
+            };
+            if line_button(ui, slot(0.0), icon, label, "", None) {
+                action = Some(Header::Audio);
+            }
+        }
         if lens == Lens::Hex && line_button(ui, slot(0.0), Icon::Search, "Find", "Ctrl F", None) {
             action = Some(Header::Find);
         }
@@ -314,6 +327,7 @@ impl App {
             }
             Header::Save(extension) => self.save_value(ctx, extension),
             Header::Load => self.replace_value_from_file(ctx),
+            Header::Audio => self.toggle_value_audio(ctx),
         }
     }
 

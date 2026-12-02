@@ -17,6 +17,7 @@ in pkgs.mkShell {
     toolchain
     gcc
     pkg-config
+    pipewire # Supplies pw-play for the audio BLOB viewer.
     python3
     weston
     wayland-utils

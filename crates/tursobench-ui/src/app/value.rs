@@ -1,5 +1,6 @@
 //! Blob and deferred values: what they are, in the words every view shares,
 //! and the lenses that read them in the record tile.
+mod audio;
 mod edit;
 mod hex;
 mod inspect;
@@ -17,6 +18,7 @@ use std::sync::Arc;
 use tursobench_blob::{Kind, formats::Format, text::Encoding, tree::Tree};
 use tursobench_core::Value;
 
+pub(super) use audio::Audio;
 pub(super) use preview::{HEIGHT as PREVIEW_HEIGHT, Preview};
 #[cfg(test)]
 pub(super) use summary::MADE as SUMMARIES_MADE;
