@@ -61,6 +61,9 @@ pub fn alive(pid: u32, start: u64) -> bool {
 pub struct Caller {
     /// Groups one caller's commands into one session.
     pub key: String,
+    /// The calling process itself (`proc:<pid>:<start>`), whatever `key`
+    /// says; an approval is never decided from it or below it.
+    pub process: String,
     /// A short name, such as `claude` or `codex`.
     pub label: String,
     pub pid: u32,
@@ -229,12 +232,15 @@ pub enum Decider {
         sid: Option<i64>,
         ancestors: Vec<String>,
     },
+    /// The caller that asked, withdrawing its own request; it may only reject.
+    Requester(String),
 }
 impl Decider {
     fn label(&self) -> &'static str {
         match self {
             Self::App => "app",
             Self::Terminal { .. } => "terminal",
+            Self::Requester(_) => "requester",
         }
     }
 }
@@ -320,6 +326,7 @@ const SCHEMA: &[&str] = &[
     "CREATE INDEX IF NOT EXISTS actions_by_database ON actions(database)",
     "CREATE TABLE IF NOT EXISTS approvals(id INTEGER PRIMARY KEY, action INTEGER NOT NULL, database TEXT NOT NULL, command TEXT NOT NULL, request TEXT, digest TEXT NOT NULL, caller TEXT NOT NULL, caller_key TEXT NOT NULL, requester_sid INTEGER, requester_tty TEXT, requested_ms INTEGER NOT NULL, expires_ms INTEGER NOT NULL, state TEXT NOT NULL, decided_by TEXT, decided_ms INTEGER)",
     "CREATE INDEX IF NOT EXISTS approvals_by_state ON approvals(state, database)",
+    "CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
 ];
 
 const ACTION_COLUMNS: &str = "id, session, database, command, write, arguments, sql, parameters, attached, started_ms, finished_ms, state, rows, changed, delivery, elapsed_ms, error_kind, error, approval, pid, process_start";
@@ -379,6 +386,37 @@ impl Store {
     }
     fn read<T>(&self, f: impl AsyncFnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
         self.runtime.block_on(f(&self.connection))
+    }
+
+    /// A stored setting, such as the approval PIN's verifier.
+    pub fn setting(&self, key: &str) -> Result<Option<String>, String> {
+        self.read(async |c| {
+            let row = scalar_row(
+                c,
+                "SELECT value FROM settings WHERE key = ?1",
+                vec![Value::Text(key.into())],
+            )
+            .await?;
+            row.map(|r| get_text(&r, 0)).transpose()
+        })
+    }
+    /// Stores `value` under `key`, or removes the setting when `None`.
+    pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<(), String> {
+        self.write(async |c| {
+            match value {
+                Some(v) => c.execute(
+                    "INSERT OR REPLACE INTO settings(key, value) VALUES (?1, ?2)",
+                    vec![Value::Text(key.into()), Value::Text(v.into())],
+                ),
+                None => c.execute(
+                    "DELETE FROM settings WHERE key = ?1",
+                    vec![Value::Text(key.into())],
+                ),
+            }
+            .await
+            .map_err(error)?;
+            Ok(())
+        })
     }
 
     /// Changes whenever anything in the store does; cheap to poll.
@@ -615,7 +653,7 @@ impl Store {
                     Value::Text(request.into()),
                     Value::Text(digest.into()),
                     Value::Text(caller.label.clone()),
-                    Value::Text(caller.key.clone()),
+                    Value::Text(caller.process.clone()),
                     caller.sid.map_or(Value::Null, int),
                     text(caller.tty.as_deref()),
                     int(now),
@@ -676,7 +714,9 @@ impl Store {
                     request.state.as_str()
                 ));
             }
-            if let Decider::Terminal { sid, ancestors } = by {
+            // Only approving needs a person apart from the asker; stopping a
+            // write is always safe.
+            if let (true, Decider::Terminal { sid, ancestors }) = (approve, by) {
                 if sid.is_some() && *sid == request.requester_sid {
                     return Err(
                         "This terminal session made the request; approve it from another terminal or the app"
@@ -689,6 +729,11 @@ impl Store {
                             .into(),
                     );
                 }
+            }
+            if let Decider::Requester(key) = by
+                && (approve || *key != request.caller_key)
+            {
+                return Err("Only a person can approve, and only the asker can withdraw its own request".into());
             }
             let state = if approve { ApprovalState::Approved } else { ApprovalState::Rejected };
             let keep = !sensitive(c, &request.database).await?;
@@ -862,7 +907,16 @@ async fn initialize(c: &Connection, created: bool) -> Result<(), String> {
     let application = scalar(c, "PRAGMA application_id", vec![]).await?;
     let version = scalar(c, "PRAGMA user_version", vec![]).await?;
     if application == APPLICATION_ID && version == VERSION {
-        return Ok(());
+        // Tables added since the store was made are created now; each
+        // statement does nothing when its object exists.
+        c.execute("BEGIN IMMEDIATE", ()).await.map_err(error)?;
+        for sql in SCHEMA {
+            if let Err(e) = c.execute(sql, ()).await {
+                let _ = c.execute("ROLLBACK", ()).await;
+                return Err(error(e));
+            }
+        }
+        return c.execute("COMMIT", ()).await.map(|_| ()).map_err(error);
     }
     // Only a new store, or one another process is creating right now, is set up.
     if !(application == 0 && version == 0) {
@@ -1058,6 +1112,7 @@ mod tests {
         let pid = std::process::id();
         Caller {
             key: key.into(),
+            process: key.into(),
             label: "test".into(),
             pid,
             start: process_start(pid).unwrap(),

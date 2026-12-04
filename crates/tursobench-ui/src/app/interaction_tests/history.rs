@@ -43,6 +43,7 @@ fn caller(label: &str) -> Caller {
     let pid = std::process::id();
     Caller {
         key: format!("test:{label}"),
+        process: format!("test:{label}"),
         label: label.into(),
         pid,
         start: process_start(pid).unwrap(),
@@ -175,4 +176,184 @@ fn the_app_offers_its_open_database_to_the_command_line_tool() {
     app.poll(&ctx);
     assert!(app.attachable.databases().is_empty());
     assert!(control::find_in(&runtime, &database).is_none());
+}
+
+/// The app's database by the canonical path the activity store uses.
+fn canonical(app: &App) -> String {
+    std::fs::canonicalize(&app.database.tools.database_scope)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+/// A store at `dir` that the app reads, as it reads the user's.
+fn activity(app: &mut App, dir: &tempfile::TempDir) -> Store {
+    let path = dir.path().join("state/activity.db");
+    let store = Store::open(&path).unwrap();
+    app.activity = crate::activity::Activity::start_path(Ok(path), || {});
+    store
+}
+fn ask(store: &Store, database: &str, sql: &str) -> i64 {
+    let agent = caller("claude");
+    let action = NewAction {
+        database,
+        command: "query",
+        write: true,
+        sql: Some(sql),
+        ..Default::default()
+    };
+    let action = store.begin(&action, &agent, true).unwrap();
+    let request = serde_json::json!({"summary": {"sql": sql, "parameters": {":id": {"type": "Integer", "value": 2}}}}).to_string();
+    store
+        .request_approval(action, &agent, &request, "d", Duration::from_secs(600))
+        .unwrap()
+}
+
+#[test]
+fn a_waiting_write_shows_what_would_run_and_is_approved_in_the_chat() {
+    use tursobench_db::activity::ApprovalState;
+    let (dir, ctx, mut app) = fixture(&["CREATE TABLE t(id INTEGER PRIMARY KEY)"], false);
+    let store = activity(&mut app, &dir);
+    let database = canonical(&app);
+    let first = ask(&store, &database, "DELETE FROM t WHERE id = :id");
+    app.set_assistant_shown(true);
+
+    let output = shown(&mut app, &ctx, "Approve");
+    assert!(labelled(&output, "DELETE FROM t WHERE id = :id"));
+    assert!(labelled(&output, "claude asks to query"));
+    // Open read-only here: the card offers to reopen it read/write.
+    press(&mut app, &ctx, "Reopen read/write");
+    assert!(app.database.ui.access_dialog);
+    app.database.ui.access_dialog = false;
+
+    press(&mut app, &ctx, "Approve");
+    let start = Instant::now();
+    while store.approval(first).unwrap().unwrap().state == ApprovalState::Pending {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        frame_at(&mut app, &ctx, SIZE, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let decided = store.approval(first).unwrap().unwrap();
+    assert_eq!(
+        (decided.state, decided.decided_by.as_deref()),
+        (ApprovalState::Approved, Some("app"))
+    );
+
+    // The decided card goes at once.
+    assert!(!labelled(
+        &frame_at(&mut app, &ctx, SIZE, vec![]),
+        "Approve"
+    ));
+    let second = ask(&store, &database, "DELETE FROM t");
+    press(&mut app, &ctx, "Reject");
+    let start = Instant::now();
+    while store.approval(second).unwrap().unwrap().state == ApprovalState::Pending {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        frame_at(&mut app, &ctx, SIZE, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        store.approval(second).unwrap().unwrap().state,
+        ApprovalState::Rejected
+    );
+    // Decided requests leave the chat.
+    let start = Instant::now();
+    while labelled(&frame_at(&mut app, &ctx, SIZE, vec![]), "Approve") {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn queries_keep_parameters_only_until_the_database_is_made_sensitive() {
+    use crate::app::assistant::REMOVE;
+    let (dir, ctx, mut app) = fixture(
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY)",
+            "INSERT INTO t VALUES (1)",
+        ],
+        false,
+    );
+    let store = activity(&mut app, &dir);
+    let database = canonical(&app);
+    let run = |app: &mut App, ctx: &egui::Context, sql: &str| {
+        app.database.document.params = "[1]".into();
+        app.run_text(sql.into(), None);
+        super::wait(app, ctx);
+    };
+    // Sensitive by default: no parameter values are kept.
+    frame_at(&mut app, &ctx, SIZE, vec![]);
+    run(&mut app, &ctx, "SELECT id FROM t WHERE id = ?");
+    assert_eq!(app.preferences.query_history[0].parameters, None);
+
+    store.set_sensitive(&database, false).unwrap();
+    let start = Instant::now();
+    while app.activity.sensitive(&database) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        app.activity.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run(&mut app, &ctx, "SELECT id FROM t WHERE id >= ?");
+    assert_eq!(
+        app.preferences.query_history[0].parameters.as_deref(),
+        Some("[1]")
+    );
+    // Loading it from history brings its parameters back.
+    app.database.document.params = "[]".into();
+    app.apply_history_load(0);
+    assert_eq!(app.database.document.params, "[1]");
+    // A command-line record that keeps SQL, too.
+    let agent = caller("claude");
+    let kept = store
+        .begin(
+            &NewAction {
+                database: &database,
+                command: "query",
+                sql: Some("SELECT 1"),
+                parameters: Some("[2]"),
+                ..Default::default()
+            },
+            &agent,
+            false,
+        )
+        .unwrap();
+    store
+        .finish(kept, State::Done, &Outcome::default())
+        .unwrap();
+
+    // Making it sensitive says what goes and asks first.
+    app.set_assistant_shown(true);
+    app.database.assistant.confirm_sensitive = true;
+    let output = shown(&mut app, &ctx, REMOVE);
+    assert!(
+        nodes(&output)
+            .iter()
+            .any(|(_, n)| n.label().or(n.value()).is_some_and(|t| t
+                .contains("1 statement and 1 set")
+                && t.contains("1 query history entry")))
+    );
+    press(&mut app, &ctx, REMOVE);
+    assert_eq!(app.preferences.query_history[0].parameters, None);
+    let start = Instant::now();
+    while !store.sensitive(&database).unwrap() || !store.scrub_counts(&database).unwrap().is_empty()
+    {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        frame_at(&mut app, &ctx, SIZE, vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Made sensitive from the command line, the app forgets its kept values too.
+    store.set_sensitive(&database, false).unwrap();
+    let start = Instant::now();
+    while app.activity.sensitive(&database) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        app.activity.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run(&mut app, &ctx, "SELECT id FROM t WHERE id > ?");
+    assert!(app.preferences.query_history[0].parameters.is_some());
+    store.set_sensitive(&database, true).unwrap();
+    super::wait_until(&mut app, &ctx, |a| {
+        a.preferences.query_history[0].parameters.is_none()
+    });
 }

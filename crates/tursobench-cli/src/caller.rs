@@ -98,15 +98,18 @@ pub fn current() -> Caller {
         .find(|p| !WRAPPERS.contains(&p.name.as_str()))
         .or(chain.first());
     let label = named.map_or_else(|| "unknown".to_owned(), |p| p.name.clone());
+    let start = process_start(pid).unwrap_or(0);
+    let process = named.map_or_else(|| format!("proc:{pid}:{start}"), key);
     let key = match std::env::var(SESSION_ENV) {
         Ok(name) if !name.trim().is_empty() => format!("env:{}", name.trim()),
-        _ => named.map_or_else(|| format!("proc:{pid}"), key),
+        _ => process.clone(),
     };
     Caller {
         key,
+        process,
         label,
         pid,
-        start: process_start(pid).unwrap_or(0),
+        start,
         sid: session_id(),
         tty: terminal(),
     }

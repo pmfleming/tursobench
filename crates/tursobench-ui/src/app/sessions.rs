@@ -309,6 +309,12 @@ impl App {
         self.poll_active(ctx);
         self.settle_sidebar_closes();
         self.publish_attachable();
+        // A database made sensitive elsewhere (with the CLI) loses the
+        // parameter values the query history kept for it, too.
+        self.activity.poll();
+        for database in self.activity.newly_sensitive() {
+            self.scrub_history_parameters(&database);
+        }
         if self.quit {
             self.continue_quit(ctx);
         }

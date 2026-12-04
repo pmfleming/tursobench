@@ -34,6 +34,7 @@ export TURSOBENCH_SESSION=claude
 "$cli" describe "$work/sample.db" items --format json > /dev/null
 "$cli" query "$work/sample.db" 'SELECT count(*) FROM items' --format json > /dev/null
 "$cli" query "$work/sample.db" 'DELETE FROM items' --format json > /dev/null || true
+"$cli" edit "$work/sample.db" items --key id=7 --set status=done --no-wait --format json > /dev/null || true
 unset TURSOBENCH_SESSION
 export TURSOBENCH_CAPTURE_DIR="$output"
 export TURSOBENCH_ASSISTANT_CAPTURE=1
@@ -41,7 +42,8 @@ binary=${TURSOBENCH_BINARY:-target/debug/tursobench}
 python3 scripts/wayland-run.py --width 1440 --height 840 -- timeout 90 "$binary" --smoke-test "$work/sample.db"
 for name in assistant-consent assistant-conversation assistant-without-sidebar \
     assistant-light panels-hidden assistant-settings assistant-model-picker \
-    tiles-moved tiles-folded assistant-history assistant-history-session; do
+    tiles-moved tiles-folded assistant-history assistant-history-session \
+    assistant-approval assistant-sensitive; do
   test -s "$output/$name.png" || { echo "missing $name.png" >&2; exit 1; }
 done
 echo "Assistant captures written to $output"

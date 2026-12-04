@@ -151,6 +151,10 @@ pub struct HistoryEntry {
     pub failed: bool,
     #[serde(default)]
     pub author: Author,
+    /// The parameter values it ran with, kept only for databases that are
+    /// not sensitive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -460,7 +464,25 @@ impl Preferences {
         elapsed_ms: Option<u64>,
         failed: bool,
     ) {
+        self.record_query_with(database, sql, None, elapsed_ms, failed);
+    }
+    /// Record a query the user ran, with its parameter values when they may be kept.
+    pub fn record_query_with(
+        &mut self,
+        database: &str,
+        sql: &str,
+        parameters: Option<String>,
+        elapsed_ms: Option<u64>,
+        failed: bool,
+    ) {
         self.record(database, sql, elapsed_ms, failed, Author::You);
+        if let Some(entry) = self.query_history.first_mut()
+            && entry.sql == sql
+            && entry.database == database
+            && parameters.as_ref().is_none_or(|p| p.len() <= SQL_BYTES)
+        {
+            entry.parameters = parameters;
+        }
     }
     /// Record a query an agent ran with `run_query`.
     pub fn record_agent_query(
@@ -495,6 +517,7 @@ impl Preferences {
                 elapsed_ms,
                 failed,
                 author,
+                parameters: None,
             },
         );
         self.normalize();

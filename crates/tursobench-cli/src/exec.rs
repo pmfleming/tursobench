@@ -23,6 +23,10 @@ pub struct Context {
 /// Runs `invocation`; the report says how it went.
 pub fn run(invocation: &Invocation, target: &dyn Target, context: &Context) -> Report {
     let report = Report::new(invocation.command.name, Some(&context.database));
+    // Writes run only through an approval; see `approve` and `control`.
+    if crate::writes::is_write(invocation) {
+        return report.refused("A write needs a person's approval first");
+    }
     let result = match invocation.command.name {
         "info" => info(invocation, target, context, report),
         "tables" => tables(invocation, target, report),

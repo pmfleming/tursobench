@@ -122,7 +122,14 @@ impl Server {
     pub fn start(shared: Arc<Shared>) -> io::Result<Self> {
         Self::start_in(&runtime_dir()?, shared)
     }
+    /// Serves from `dir`, checking approvals in the default activity store.
     pub fn start_in(dir: &Path, shared: Arc<Shared>) -> io::Result<Self> {
+        let store = tursobench_db::activity::default_path().map_err(io::Error::other)?;
+        Self::start_with_store(dir, shared, store)
+    }
+    /// Serves from `dir`, checking approvals in the store at `store`.
+    pub fn start_with_store(dir: &Path, shared: Arc<Shared>, store: PathBuf) -> io::Result<Self> {
+        let store = Arc::new(store);
         let path = dir.join(format!("{PREFIX}{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = UnixListener::bind(&path)?;
@@ -138,9 +145,10 @@ impl Server {
                     }
                     let Ok(stream) = stream else { continue };
                     let shared = shared.clone();
+                    let store = store.clone();
                     let _ = std::thread::Builder::new()
                         .name("cli-control-call".into())
-                        .spawn(move || serve(stream, &shared));
+                        .spawn(move || serve(stream, &shared, &store));
                 }
             })?;
         Ok(Self { path, stop })
@@ -189,7 +197,7 @@ fn read_line(stream: &UnixStream, limit: u64) -> io::Result<String> {
     Ok(line)
 }
 
-fn serve(mut stream: UnixStream, shared: &Shared) {
+fn serve(mut stream: UnixStream, shared: &Shared, store: &Path) {
     if peer_uid(&stream) != Some(uid()) {
         return;
     }
@@ -197,13 +205,13 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
         return;
     };
     let reply = match serde_json::from_str::<Json>(&line) {
-        Ok(request) => answer(&request, shared),
+        Ok(request) => answer(&request, shared, store),
         Err(e) => json!({"error": e.to_string()}),
     };
     let _ = writeln!(stream, "{reply}");
 }
 
-fn answer(request: &Json, shared: &Shared) -> Json {
+fn answer(request: &Json, shared: &Shared, store: &Path) -> Json {
     match request["op"].as_str() {
         Some("hello") => json!({
             "pid": std::process::id(),
@@ -225,10 +233,64 @@ fn answer(request: &Json, shared: &Shared) -> Json {
                 database,
                 sensitive: request["sensitive"].as_bool().unwrap_or(true),
             };
-            let report = exec::run(&invocation, &AppTarget { remote, timeout }, &context);
+            let report = if crate::writes::is_write(&invocation) {
+                approved(
+                    &invocation,
+                    request["approval"].as_i64(),
+                    shared,
+                    store,
+                    remote,
+                    timeout,
+                    &context,
+                )
+            } else {
+                exec::run(&invocation, &AppTarget { remote, timeout }, &context)
+            };
             json!({"report": report.to_wire()})
         }
         _ => json!({"error": "Unknown request"}),
+    }
+}
+
+/// Runs a write only with an approval this server claims itself for the
+/// exact command it received, once the app holds the database read/write.
+fn approved(
+    invocation: &Invocation,
+    approval: Option<i64>,
+    shared: &Shared,
+    store: &Path,
+    mut remote: Remote,
+    timeout: Duration,
+    context: &Context,
+) -> Report {
+    let report = Report::new(invocation.command.name, Some(&context.database));
+    let Some(id) = approval else {
+        return report.refused("A write needs a person's approval first");
+    };
+    // The app may hold the database read-only; the person can reopen it
+    // read/write from the approval card, and the write waits for that.
+    let started = std::time::Instant::now();
+    while remote.access() != Access::ReadWrite {
+        if started.elapsed() >= timeout {
+            return report.refused(format!(
+                "TursoBench has this database open read-only. Reopen it read/write there, then run the same command with --approval {id}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(250));
+        if let Some(current) = shared.find(&context.database) {
+            remote = current;
+        }
+    }
+    let claim = tursobench_db::activity::Store::open(store)
+        .and_then(|s| s.claim(id, &crate::approve::digest(invocation, &context.database)));
+    match claim {
+        Ok(tursobench_db::activity::Claim::Claimed) => {}
+        Ok(other) => return report.refused(format!("Approval #{id} cannot be used: {other:?}")),
+        Err(e) => return report.failed(Failure::input(e)),
+    }
+    match crate::writes::run_approved(invocation, &AppTarget { remote, timeout }, report.clone()) {
+        Ok(report) => report,
+        Err(step) => step.into_report(report),
     }
 }
 
@@ -297,14 +359,37 @@ impl Attachment {
         context: &Context,
         timeout: Duration,
     ) -> Option<Report> {
+        self.send(invocation, context, timeout, None)
+    }
+    /// Hands an approved write to the app, which claims the approval itself.
+    pub fn run_approved(
+        &self,
+        invocation: &Invocation,
+        context: &Context,
+        timeout: Duration,
+        approval: i64,
+    ) -> Option<Report> {
+        self.send(invocation, context, timeout, Some(approval))
+    }
+    fn send(
+        &self,
+        invocation: &Invocation,
+        context: &Context,
+        timeout: Duration,
+        approval: Option<i64>,
+    ) -> Option<Report> {
         let request = json!({
+            "approval": approval,
             "op": "run",
             "database": context.database,
             "invocation": invocation.to_json(),
             "sensitive": context.sensitive,
             "timeout": timeout.as_secs(),
         });
-        let wait = timeout.saturating_add(Duration::from_secs(10));
+        // An approved write may first wait for the database to be reopened read/write.
+        let wait = timeout
+            .saturating_mul(if approval.is_some() { 2 } else { 1 })
+            .saturating_add(Duration::from_secs(10));
         let report = Report::new(invocation.command.name, Some(&context.database));
         match exchange(&self.socket, &request, Some(wait), MAX_REPLY) {
             Ok(reply) if reply["missing"].as_bool() == Some(true) => None,

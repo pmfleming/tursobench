@@ -58,7 +58,7 @@ impl App {
         save |= self.apply_query_action(
             chosen,
             |app| &mut app.preferences.saved_queries,
-            |q| q.sql.clone(),
+            |q| (q.sql.clone(), None),
         );
         if save {
             self.store.save(&self.preferences);
@@ -189,22 +189,34 @@ impl App {
         if self.apply_query_action(
             chosen,
             |app| &mut app.preferences.query_history,
-            |h| h.sql.clone(),
+            |h| (h.sql.clone(), h.parameters.clone()),
         ) {
             self.store.save(&self.preferences);
         }
     }
     /// Load the chosen listed query into an editor, or delete it; true when `list` changed.
+    /// Loads history entry `index` into the editor, as its row's click does.
+    #[cfg(test)]
+    pub(super) fn apply_history_load(&mut self, index: usize) {
+        self.apply_query_action(
+            Some((index, QueryAction::Load)),
+            |app| &mut app.preferences.query_history,
+            |h| (h.sql.clone(), h.parameters.clone()),
+        );
+    }
     fn apply_query_action<T>(
         &mut self,
         chosen: Option<(usize, QueryAction)>,
         list: impl Fn(&mut Self) -> &mut Vec<T>,
-        sql: impl Fn(&T) -> String,
+        sql: impl Fn(&T) -> (String, Option<String>),
     ) -> bool {
         match chosen {
             Some((index, QueryAction::Load)) => {
-                let sql = sql(&list(self)[index]);
+                let (sql, parameters) = sql(&list(self)[index]);
                 self.load_sql_window(sql);
+                if let Some(parameters) = parameters {
+                    self.database.document.params = parameters;
+                }
                 false
             }
             Some((index, QueryAction::Delete)) => {

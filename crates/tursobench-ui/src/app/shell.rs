@@ -142,6 +142,7 @@ impl App {
         self.inspection_surfaces(&ctx);
         self.command_palette(&ctx);
         self.access_dialog(&ctx);
+        self.sensitivity_dialog(&ctx);
         self.settings_window(&ctx);
         self.outcomes_dialog(&ctx);
         self.retained_export_dialog(&ctx);

@@ -19,10 +19,14 @@ use tursobench_assistant::{
     relay::{self, Endpoint},
 };
 
+mod approvals;
 mod history;
+mod sensitivity;
 mod transcript;
 #[cfg(test)]
 pub(super) use history::{OPEN_RECORDED, SENSITIVE};
+#[cfg(test)]
+pub(super) use sensitivity::REMOVE;
 
 const MAX_ENTRIES: usize = 400;
 
@@ -77,6 +81,8 @@ pub(super) struct Conversation {
     note: Option<String>,
     /// The command-line history, shown in place of the conversation.
     pub(super) history: history::History,
+    /// Asking before a database's kept SQL and parameters are removed.
+    pub(super) confirm_sensitive: bool,
     /// Tests start a scripted agent in place of `claude`.
     #[cfg(test)]
     pub(super) program: Option<std::path::PathBuf>,
@@ -325,6 +331,7 @@ impl App {
         }
         ui.add_space(4.0);
         ui.weak(sharing_choice(current).2);
+        self.sensitivity_ui(ui);
     }
 
     pub(super) fn reset_assistant_conversations(&mut self) {
@@ -549,6 +556,7 @@ impl App {
             );
             return;
         };
+        self.approval_cards(ui);
         if self.database.assistant.history.open {
             self.assistant_history(ui);
             return;

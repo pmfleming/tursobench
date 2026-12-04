@@ -118,6 +118,7 @@ pub fn main(argv: Vec<String>) -> u8 {
         _ if !invocation.command.database => {
             let report = match invocation.command.name {
                 "find" => crate::transfer::find(&invocation),
+                name if name.starts_with("approvals") => crate::approve::command(&invocation),
                 _ => crate::sqltools::offline(&invocation),
             };
             report.render(&format, &mut out, &mut err).code()
@@ -179,6 +180,9 @@ fn database_command(invocation: &Invocation) -> Report {
         }
     };
     let report = Report::new(invocation.command.name, Some(&database));
+    if invocation.command.name == "sensitive" {
+        return crate::approve::sensitivity(invocation, &database);
+    }
     let store = match activity::Store::open_default() {
         Ok(store) => store,
         Err(e) => {
@@ -199,6 +203,24 @@ fn database_command(invocation: &Invocation) -> Report {
         .and_then(|b| serde_json::to_string(&b).ok());
     let arguments = invocation.arguments().to_string();
     let sensitive = store.sensitive(&database).unwrap_or(true);
+    if crate::writes::is_write(invocation) {
+        let context = exec::Context {
+            database: database.clone(),
+            sensitive,
+        };
+        let write = crate::approve::Write {
+            invocation,
+            database: &database,
+            store: &store,
+            caller: &caller,
+            context: &context,
+            settings,
+            timeout,
+            arguments: &arguments,
+            parameters: parameters.as_deref(),
+        };
+        return crate::approve::run(write, report);
+    }
     // A database the app has open is reached through the app.
     let attachment = (!invocation.flag("standalone") && invocation.command.name != "check")
         .then(|| control::find(&database))

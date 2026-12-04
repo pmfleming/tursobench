@@ -242,7 +242,11 @@ impl App {
         if migration.is_none() {
             self.database.tools.pending_history.insert(
                 ticket.request,
-                (self.database.tools.database_scope.clone(), history_sql),
+                (
+                    self.database.tools.database_scope.clone(),
+                    history_sql,
+                    self.database.document.params.clone(),
+                ),
             );
         }
         self.database.document.table = None;
@@ -314,7 +318,11 @@ impl App {
                 if let Some(ticket) = self.submit(operation, View::Query) {
                     self.database.tools.pending_history.insert(
                         ticket.request,
-                        (self.database.tools.database_scope.clone(), text),
+                        (
+                            self.database.tools.database_scope.clone(),
+                            text,
+                            self.database.document.params.clone(),
+                        ),
                     );
                 }
             }

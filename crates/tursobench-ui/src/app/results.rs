@@ -216,9 +216,13 @@ impl Indenter {
 }
 impl App {
     pub(super) fn record_history(&mut self, ticket: Ticket, elapsed_ms: Option<u64>, failed: bool) {
-        if let Some((database, sql)) = self.database.tools.pending_history.remove(&ticket.request) {
+        if let Some((database, sql, parameters)) =
+            self.database.tools.pending_history.remove(&ticket.request)
+        {
+            // Parameter values are kept only for databases that are not sensitive.
+            let kept = self.kept_parameters_for(&database, &parameters);
             self.preferences
-                .record_query(&database, &sql, elapsed_ms, failed);
+                .record_query_with(&database, &sql, kept, elapsed_ms, failed);
             self.store.save(&self.preferences);
         }
     }

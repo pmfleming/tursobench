@@ -22,6 +22,8 @@ const SCENES: &[&str] = &[
     "tiles-folded.png",
     "assistant-history.png",
     "assistant-history-session.png",
+    "assistant-approval.png",
+    "assistant-sensitive.png",
 ];
 
 impl App {
@@ -137,6 +139,9 @@ impl App {
                 let newest = self.history_sessions().first().map(|s| s.id);
                 self.database.assistant.history.session = newest;
             }
+            // The capture script asked for a write through the CLI.
+            13 => self.database.assistant.history.open = false,
+            14 => self.database.assistant.confirm_sensitive = true,
             _ => {
                 if self.assistant_expanded() {
                     self.toggle_assistant_expanded();
@@ -168,6 +173,7 @@ impl App {
         let pid = std::process::id();
         let caller = Caller {
             key: "capture:codex".into(),
+            process: "capture:codex".into(),
             label: "codex".into(),
             pid,
             start: process_start(pid).unwrap_or(0),

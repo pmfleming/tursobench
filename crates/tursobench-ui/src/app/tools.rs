@@ -58,7 +58,8 @@ pub(super) struct Tools {
     pub sort_slow: bool,
     /// Show only queries this author ran; `None` shows everyone's.
     pub history_author: Option<crate::storage::Author>,
-    pub pending_history: BTreeMap<u64, (String, String)>,
+    /// Each pending run's database, SQL and parameter text, for the query history.
+    pub pending_history: BTreeMap<u64, (String, String, String)>,
     pub database_scope: String,
 }
 impl Tools {

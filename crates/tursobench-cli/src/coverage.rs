@@ -35,15 +35,12 @@ pub fn coverage(operation: &Operation) -> Coverage {
         | Operation::SaveValue { .. } => Commands(&["value"]),
         Operation::ExportTable { .. } | Operation::ExportQuery { .. } => Commands(&["export"]),
         Operation::PreviewImport { .. } => Commands(&["import preview"]),
-        Operation::Script { .. } | Operation::Migration { .. } => {
-            Withheld("A write: not offered until writes wait for a person's approval")
-        }
-        Operation::CommitEdits(_)
-        | Operation::Import(_)
-        | Operation::Checkpoint
-        | Operation::BackupAndClose(_) => {
-            Withheld("A write: not offered until writes wait for a person's approval")
-        }
+        Operation::Script { .. } => Commands(&["query", "script"]),
+        Operation::Migration { .. } => Commands(&["migrate"]),
+        Operation::CommitEdits(_) => Commands(&["edit"]),
+        Operation::Import(_) => Commands(&["import"]),
+        Operation::Checkpoint => Commands(&["checkpoint"]),
+        Operation::BackupAndClose(_) => Commands(&["backup"]),
         Operation::Execute { .. } | Operation::ExecuteBound { .. } => Withheld(
             "Runs on the editor's connection, which can hold the user's manual transaction; the CLI reads on its own query_only lane instead",
         ),

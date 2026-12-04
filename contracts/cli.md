@@ -99,6 +99,71 @@ withheld with a reason: `help --json` lists them under `operations`. The
 mapping is an exhaustive `match` in `crates/tursobench-cli/src/coverage.rs`,
 so a new operation does not compile until it is classified.
 
+## Writes and approval
+
+`query --write`, `script --write`, `edit`, `import`, `migrate`, `checkpoint`
+and `backup` change the database, and none of them runs until a person
+approves it. The command records itself as pending and asks in the activity
+store, with what will run: the SQL and parameter values, an edit as plain
+statements, an import's file, table and mapping. It then waits (`--wait`,
+default 300 s). A person decides with the card in TursoBench's chat for that
+database, or with `approvals approve <id>` at a terminal. Without a decision
+in time the command exits 7 (`pending`); the same command with
+`--approval <id>` continues it. A request expires after `--expires` (default
+15 minutes), exit 6. A rejection exits 5 and nothing runs.
+
+An approval names one exact command: a SHA-256 of the database's canonical
+path, the command and its arguments (not `--wait`, `--no-wait`, `--expires`
+or `--approval`). A different command cannot use it. It allows one run: the
+process that runs the write claims it in the store first, and a second use
+is refused. While TursoBench holds the database, the app claims and runs it
+on its own session; the control socket refuses any write without an approval
+it claims itself, whoever asks. If the app holds the database read-only, the
+write waits up to `--timeout` for the person to reopen it read/write (the
+card offers this through the usual access dialog), and the approval stays
+usable until it expires.
+
+SQL writes run as one atomic script: every statement is checked before the
+first runs, transaction statements are refused, the editor must be in
+autocommit (so a write never joins a transaction open in the app), and any
+failure rolls back the whole script. Writes take named parameters only.
+`edit` reads each row by its key and commits through the app's staged-edit
+path: every original value is matched inside `BEGIN IMMEDIATE`, so a row
+changed since it was read rejects the whole batch. `migrate` runs only
+additive DDL, and only while the schema is still the one it was written for.
+`backup` needs the database closed everywhere and publishes a verified copy.
+An outcome the engine cannot confirm exits 8 (`unknown`).
+
+### Who may approve
+
+Approval needs a person, so `approvals approve` reads from the controlling
+terminal (`/dev/tty`), never from standard input, and asks for the request's
+number to be typed. It refuses a request made from its own terminal session
+or by a process above it (the process that asked is recorded separately from
+the session-grouping name, which `TURSOBENCH_SESSION` can change). An agent's
+shell has no controlling terminal, so it cannot approve. `approvals pin` sets
+a PIN that terminal approvals must also type; its verifier is 200,000 rounds
+of salted SHA-256. The asker may withdraw its own request with
+`approvals reject` without a terminal; rejecting anyone else's needs one.
+
+These checks stop an agent approving its own writes through the CLI. They
+are not a boundary against a program that deliberately writes the activity
+store or the database file itself; that program could change the file
+directly anyway.
+
+### Sensitive databases
+
+`sensitive <database>` says whether a database is sensitive; `on` or `off`
+changes it, at a terminal only. Turning it on says how many stored
+statements and parameter sets it will remove and asks for `remove` to be
+typed; nothing is removed otherwise. The app offers the same choice under
+Records in the database's Agent panel, with the same warning. A database
+that is not sensitive also keeps the parameter values of queries in the
+app's own query history, and reopening one restores them; making it
+sensitive, here or in the app, removes those too. A pending approval keeps
+its request (it must be shown to the person) until it is decided or
+expires, then a sensitive database's copy is removed.
+
 ## Attaching to the app
 
 A database open in TursoBench is reserved by the app's session, so the CLI
@@ -155,7 +220,7 @@ commands, arguments, defaults and exit codes as one JSON document.
 | `info` | never | File size, journal mode, pages, object counts, access and sensitivity |
 | `tables` | never | List tables, views, indexes and triggers |
 | `describe` | never | Columns, primary key, indexes, foreign keys and DDL of one table or view |
-| `query` | never | Run one read: SELECT, EXPLAIN of a SELECT, or a PRAGMA that only reads |
+| `query` | with --write | Run one statement: a read, or with --write a change that a person approves first |
 | `find` | never | Find Turso and SQLite database files under a folder, by their header |
 | `doctor` | never | Integrity and foreign-key checks, with journal mode and free pages |
 | `ddl` | never | The CREATE statement of one table, view, index or trigger, however long |
@@ -167,13 +232,24 @@ commands, arguments, defaults and exit codes as one JSON document.
 | `count` | never | Count a table's rows, optionally filtered (a full scan) |
 | `profile` | never | Per-column nulls, distinct values, ranges, lengths and averages |
 | `explain` | never | The query plan (or bytecode) of a statement, without running it |
-| `script` | never | Run several reads in order, each checked like `query` |
+| `script` | with --write | Run several statements in order: reads, or with --write changes in one approved transaction |
 | `sql check` | never | Parse SQL with Turso's parser and say what each statement would do |
 | `sql split` | never | Split a script into statements the way the engine reads it |
 | `sql params` | never | The parameters a statement takes, and a --params template |
 | `value` | never | Read, decode, search or save one value whole, however large |
 | `export` | never | Stream every row of a table or a read to a new typed JSONL file |
 | `import preview` | never | Read the first rows of a JSONL, JSON, CSV or TSV file as an import would |
+| `edit` | always | Update, insert or delete rows by key, with original-value conflict checks |
+| `import` | always | Insert the rows of a JSONL, JSON, CSV or TSV file into a table |
+| `migrate` | always | Run additive DDL only while the schema is still the one it was written for |
+| `checkpoint` | always | Move the write-ahead log into the database file |
+| `backup` | always | A verified copy of a closed database in a new file |
+| `approvals` | never | List the writes waiting for approval, on every database |
+| `approvals show` | never | Everything a request asks to run |
+| `approvals approve` | never | Approve a write, typed at a terminal by a person (never from the session that asked) |
+| `approvals reject` | never | Reject a write; its asker may also withdraw its own request this way |
+| `approvals pin` | never | Set (or --clear) a PIN that terminal approvals must type |
+| `sensitive` | never | Whether this database's records keep SQL and parameters; change it at a terminal |
 
 ### `help`
 
@@ -277,10 +353,10 @@ Example: `tursobench-cli describe app.db items`
 
 ### `query`
 
-Run one read: SELECT, EXPLAIN of a SELECT, or a PRAGMA that only reads
+Run one statement: a read, or with --write a change that a person approves first
 
 ```sh
-tursobench-cli query <database> <sql> [--params <json>] [--param <value>...] [--rows <n>] [--bytes <n>] [--cell-bytes <n>]
+tursobench-cli query <database> <sql> [--params <json>] [--param <value>...] [--rows <n>] [--bytes <n>] [--cell-bytes <n>] [--write] [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
 ```
 
 | Argument | Kind | Default | Meaning |
@@ -292,8 +368,13 @@ tursobench-cli query <database> <sql> [--params <json>] [--param <value>...] [--
 | `--rows <n>` | integer | 1000 | Most rows kept (1-10000); the result says when it was cut |
 | `--bytes <n>` | integer | 8388608 | Most value bytes kept across the result (at most 8 MiB) |
 | `--cell-bytes <n>` | integer | 65536 | A longer value is kept as a size and its first 64 bytes; read it whole with `value` |
+| `--write` | flag |  | Allow changes: the SQL runs once a person approves it, as one transaction that commits or rolls back whole |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
 
-Output: Columns and rows, how many rows were seen and whether the result was cut
+Output: Columns and rows, how many rows were seen and changed, and whether the result was cut. Without --write only SELECT, EXPLAIN of one and PRAGMAs that only read run
 
 Example: `tursobench-cli query app.db 'SELECT id, title FROM items WHERE status = ?' --param open`
 
@@ -503,10 +584,10 @@ Example: `tursobench-cli explain app.db 'SELECT * FROM items WHERE project_id = 
 
 ### `script`
 
-Run several reads in order, each checked like `query`
+Run several statements in order: reads, or with --write changes in one approved transaction
 
 ```sh
-tursobench-cli script <database> <sql> [--params <json>] [--rows <n>] [--bytes <n>] [--cell-bytes <n>]
+tursobench-cli script <database> <sql> [--params <json>] [--rows <n>] [--bytes <n>] [--cell-bytes <n>] [--write] [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
 ```
 
 | Argument | Kind | Default | Meaning |
@@ -517,8 +598,13 @@ tursobench-cli script <database> <sql> [--params <json>] [--rows <n>] [--bytes <
 | `--rows <n>` | integer | 1000 | Most rows kept (1-10000); the result says when it was cut |
 | `--bytes <n>` | integer | 8388608 | Most value bytes kept across the result (at most 8 MiB) |
 | `--cell-bytes <n>` | integer | 65536 | A longer value is kept as a size and its first 64 bytes; read it whole with `value` |
+| `--write` | flag |  | Allow changes: the SQL runs once a person approves it, as one transaction that commits or rolls back whole |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
 
-Output: One result per statement; the first failure stops the rest
+Output: One result per statement; the first failure stops the rest (and with --write rolls all back)
 
 Example: `tursobench-cli script app.db @report.sql --params '{":since": "2026-01-01"}'`
 
@@ -637,6 +723,214 @@ tursobench-cli import preview <database> <file> [--format-in <format>] [--null <
 Output: The file's columns and up to ten rows
 
 Example: `tursobench-cli import preview app.db new-items.csv`
+
+### `edit`
+
+Update, insert or delete rows by key, with original-value conflict checks
+
+```sh
+tursobench-cli edit <database> <table> [--key <column=value>...] [--set <column=value>...] [--insert] [--delete] [--batch <json>] [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--key <column=value>...` | text |  | The row to update or delete, by a column and its value. Repeatable |
+| `--set <column=value>...` | text |  | A column's new value (JSON if it parses, otherwise text; {"type":"Null"} for NULL). Repeatable |
+| `--insert` | flag |  | Insert a row with the --set values; other columns take their defaults |
+| `--delete` | flag |  | Delete the --key row |
+| `--batch <json>` | sql |  | Several changes as a JSON array of {"op":"update","key":{…},"set":{…}}, {"op":"insert","set":{…}} or {"op":"delete","key":{…}}; `@file` or `-` read it. At most 1,000 |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
+
+Output: How many changes committed; a row changed since it was read rejects the whole batch
+
+Example: `tursobench-cli edit app.db items --key id=42 --set status=done`
+
+### `import`
+
+Insert the rows of a JSONL, JSON, CSV or TSV file into a table
+
+```sh
+tursobench-cli import <database> <file> --table <table> [--format-in <format>] [--map <source=column>...] [--types <kinds>] [--null <text>] [--batches] [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<file>` | path |  | The file to read |
+| `--table <table>` | text |  | The table the rows go into; it must exist |
+| `--format-in <format>` | jsonl \| json \| csv \| tsv |  | The file's format; by default from its extension |
+| `--map <source=column>...` | text |  | Put a file column into a table column; `source=` skips it. Unmapped columns go to the column of the same name, if any. Repeatable |
+| `--types <kinds>` | text |  | For CSV and TSV: each file column's type, comma-separated: text, integer, real or blob (hex). Default text |
+| `--null <text>` | text | \N | Unquoted text that means NULL in CSV and TSV |
+| `--batches` | flag |  | Commit every 1,000 rows or 8 MiB instead of all or nothing; a later failure keeps the earlier batches |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
+
+Output: Rows read and inserted, and the batches committed before any failure
+
+Example: `tursobench-cli import app.db new-items.csv --table items --types integer,text`
+
+### `migrate`
+
+Run additive DDL only while the schema is still the one it was written for
+
+```sh
+tursobench-cli migrate <database> <sql> [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<sql>` | sql |  | Additive DDL (CREATE … / ALTER TABLE … ADD COLUMN), as `schema diff` drafts it; `-` or `@file` read it |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
+
+Output: Each statement's outcome; a schema that changed meanwhile runs nothing
+
+Example: `tursobench-cli migrate app.db @add-columns.sql`
+
+### `checkpoint`
+
+Move the write-ahead log into the database file
+
+```sh
+tursobench-cli checkpoint <database> [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
+
+Output: Whether the checkpoint completed
+
+Example: `tursobench-cli checkpoint app.db`
+
+### `backup`
+
+A verified copy of a closed database in a new file
+
+```sh
+tursobench-cli backup <database> <file> [--approval <id>] [--wait <seconds>] [--no-wait] [--expires <seconds>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<file>` | path |  | A new file for the verified copy (never overwrites) |
+| `--approval <id>` | integer |  | Continue an approval request made earlier for this same command, instead of asking again |
+| `--wait <seconds>` | integer | 300 | How long to wait for a decision before exiting 7 (pending); the request stays open |
+| `--no-wait` | flag |  | Ask for approval and exit 7 (pending) at once with the request's id |
+| `--expires <seconds>` | integer | 900 | How long a new request may wait for a decision and, once approved, for its one run |
+
+Output: Where the verified copy was published. Not while TursoBench has the database open
+
+Example: `tursobench-cli backup app.db app-backup.db`
+
+### `approvals`
+
+List the writes waiting for approval, on every database
+
+```sh
+tursobench-cli approvals
+```
+
+Output: Each request: number, database, command, who asked and when it expires
+
+Example: `tursobench-cli approvals`
+
+### `approvals show`
+
+Everything a request asks to run
+
+```sh
+tursobench-cli approvals show <id>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<id>` | integer |  | The request's number |
+
+Output: The request: its command, SQL, parameters and arguments, and its state
+
+Example: `tursobench-cli approvals show 12`
+
+### `approvals approve`
+
+Approve a write, typed at a terminal by a person (never from the session that asked)
+
+```sh
+tursobench-cli approvals approve <id>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<id>` | integer |  | The request's number |
+
+Output: The decision. Needs a terminal; asks for the PIN when one is set
+
+Example: `tursobench-cli approvals approve 12`
+
+### `approvals reject`
+
+Reject a write; its asker may also withdraw its own request this way
+
+```sh
+tursobench-cli approvals reject <id>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<id>` | integer |  | The request's number |
+
+Output: The decision
+
+Example: `tursobench-cli approvals reject 12`
+
+### `approvals pin`
+
+Set (or --clear) a PIN that terminal approvals must type
+
+```sh
+tursobench-cli approvals pin [--clear]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `--clear` | flag |  | Remove the PIN |
+
+Output: Whether a PIN is set. Needs a terminal
+
+Example: `tursobench-cli approvals pin`
+
+### `sensitive`
+
+Whether this database's records keep SQL and parameters; change it at a terminal
+
+```sh
+tursobench-cli sensitive <database> [<on|off>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<on\|off>` | on \| off |  | on: keep no SQL, parameters or arguments (removes those already kept, after asking); off: keep them. Without it, says which applies |
+
+Output: Whether the database is sensitive, and what was removed
+
+Example: `tursobench-cli sensitive app.db off`
 
 ### Global options
 

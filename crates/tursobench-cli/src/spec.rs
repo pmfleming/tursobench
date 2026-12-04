@@ -528,6 +528,111 @@ static SQL_ONLY: Arg = positional!(
     "SQL text; `-` reads standard input, `@file` reads a file"
 );
 
+static WRITE: Arg = flag!(
+    "write",
+    "Allow changes: the SQL runs once a person approves it, as one transaction that commits or rolls back whole"
+);
+static APPROVAL: Arg = option!(
+    "approval",
+    "id",
+    Kind::Integer,
+    None,
+    "Continue an approval request made earlier for this same command, instead of asking again"
+);
+static WAIT: Arg = option!(
+    "wait",
+    "seconds",
+    Kind::Integer,
+    Some("300"),
+    "How long to wait for a decision before exiting 7 (pending); the request stays open"
+);
+static NO_WAIT: Arg = flag!(
+    "no-wait",
+    "Ask for approval and exit 7 (pending) at once with the request's id"
+);
+static EXPIRES: Arg = option!(
+    "expires",
+    "seconds",
+    Kind::Integer,
+    Some("900"),
+    "How long a new request may wait for a decision and, once approved, for its one run"
+);
+static EDIT_KEY: Arg = repeated!(
+    "key",
+    "column=value",
+    false,
+    "The row to update or delete, by a column and its value. Repeatable"
+);
+static SET: Arg = repeated!(
+    "set",
+    "column=value",
+    false,
+    "A column's new value (JSON if it parses, otherwise text; {\"type\":\"Null\"} for NULL). Repeatable"
+);
+static INSERT: Arg = flag!(
+    "insert",
+    "Insert a row with the --set values; other columns take their defaults"
+);
+static DELETE: Arg = flag!("delete", "Delete the --key row");
+static BATCH: Arg = option!(
+    "batch",
+    "json",
+    Kind::Sql,
+    None,
+    "Several changes as a JSON array of {\"op\":\"update\",\"key\":{…},\"set\":{…}}, {\"op\":\"insert\",\"set\":{…}} or {\"op\":\"delete\",\"key\":{…}}; `@file` or `-` read it. At most 1,000"
+);
+static INTO: Arg = Arg {
+    name: "table",
+    positional: false,
+    kind: Kind::Text,
+    required: true,
+    repeat: false,
+    default: None,
+    placeholder: "table",
+    help: "The table the rows go into; it must exist",
+};
+static MAP: Arg = repeated!(
+    "map",
+    "source=column",
+    false,
+    "Put a file column into a table column; `source=` skips it. Unmapped columns go to the column of the same name, if any. Repeatable"
+);
+static TYPES: Arg = option!(
+    "types",
+    "kinds",
+    Kind::Text,
+    None,
+    "For CSV and TSV: each file column's type, comma-separated: text, integer, real or blob (hex). Default text"
+);
+static BATCHES: Arg = flag!(
+    "batches",
+    "Commit every 1,000 rows or 8 MiB instead of all or nothing; a later failure keeps the earlier batches"
+);
+static MIGRATION: Arg = positional!(
+    "sql",
+    "sql",
+    Kind::Sql,
+    "Additive DDL (CREATE … / ALTER TABLE … ADD COLUMN), as `schema diff` drafts it; `-` or `@file` read it"
+);
+static BACKUP_TO: Arg = positional!(
+    "destination",
+    "file",
+    Kind::Path,
+    "A new file for the verified copy (never overwrites)"
+);
+static APPROVAL_ID: Arg = positional!("id", "id", Kind::Integer, "The request's number");
+static CLEAR: Arg = flag!("clear", "Remove the PIN");
+static SENSITIVITY: Arg = Arg {
+    name: "setting",
+    positional: true,
+    kind: Kind::Choice(&["on", "off"]),
+    required: false,
+    repeat: false,
+    default: None,
+    placeholder: "on|off",
+    help: "on: keep no SQL, parameters or arguments (removes those already kept, after asking); off: keep them. Without it, says which applies",
+};
+
 pub static COMMANDS: &[Command] = &[
     Command {
         name: "help",
@@ -592,11 +697,24 @@ pub static COMMANDS: &[Command] = &[
     Command {
         name: "query",
         group: Group::Sql,
-        summary: "Run one read: SELECT, EXPLAIN of a SELECT, or a PRAGMA that only reads",
+        summary: "Run one statement: a read, or with --write a change that a person approves first",
         database: true,
-        writes: Writes::Never,
-        args: &[&DATABASE, &SQL, &PARAMS, &PARAM, &ROWS, &BYTES, &CELL_BYTES],
-        output: "Columns and rows, how many rows were seen and whether the result was cut",
+        writes: Writes::WithFlag,
+        args: &[
+            &DATABASE,
+            &SQL,
+            &PARAMS,
+            &PARAM,
+            &ROWS,
+            &BYTES,
+            &CELL_BYTES,
+            &WRITE,
+            &APPROVAL,
+            &WAIT,
+            &NO_WAIT,
+            &EXPIRES,
+        ],
+        output: "Columns and rows, how many rows were seen and changed, and whether the result was cut. Without --write only SELECT, EXPLAIN of one and PRAGMAs that only read run",
         example: "tursobench-cli query app.db 'SELECT id, title FROM items WHERE status = ?' --param open",
     },
     Command {
@@ -723,11 +841,23 @@ pub static COMMANDS: &[Command] = &[
     Command {
         name: "script",
         group: Group::Sql,
-        summary: "Run several reads in order, each checked like `query`",
+        summary: "Run several statements in order: reads, or with --write changes in one approved transaction",
         database: true,
-        writes: Writes::Never,
-        args: &[&DATABASE, &SQL, &PARAMS, &ROWS, &BYTES, &CELL_BYTES],
-        output: "One result per statement; the first failure stops the rest",
+        writes: Writes::WithFlag,
+        args: &[
+            &DATABASE,
+            &SQL,
+            &PARAMS,
+            &ROWS,
+            &BYTES,
+            &CELL_BYTES,
+            &WRITE,
+            &APPROVAL,
+            &WAIT,
+            &NO_WAIT,
+            &EXPIRES,
+        ],
+        output: "One result per statement; the first failure stops the rest (and with --write rolls all back)",
         example: "tursobench-cli script app.db @report.sql --params '{\":since\": \"2026-01-01\"}'",
     },
     Command {
@@ -810,6 +940,132 @@ pub static COMMANDS: &[Command] = &[
         args: &[&DATABASE, &SOURCE, &IMPORT_FORMAT, &NULL_MARKER],
         output: "The file's columns and up to ten rows",
         example: "tursobench-cli import preview app.db new-items.csv",
+    },
+    Command {
+        name: "edit",
+        group: Group::Write,
+        summary: "Update, insert or delete rows by key, with original-value conflict checks",
+        database: true,
+        writes: Writes::Always,
+        args: &[
+            &DATABASE, &TABLE, &EDIT_KEY, &SET, &INSERT, &DELETE, &BATCH, &APPROVAL, &WAIT,
+            &NO_WAIT, &EXPIRES,
+        ],
+        output: "How many changes committed; a row changed since it was read rejects the whole batch",
+        example: "tursobench-cli edit app.db items --key id=42 --set status=done",
+    },
+    Command {
+        name: "import",
+        group: Group::Write,
+        summary: "Insert the rows of a JSONL, JSON, CSV or TSV file into a table",
+        database: true,
+        writes: Writes::Always,
+        args: &[
+            &DATABASE,
+            &SOURCE,
+            &INTO,
+            &IMPORT_FORMAT,
+            &MAP,
+            &TYPES,
+            &NULL_MARKER,
+            &BATCHES,
+            &APPROVAL,
+            &WAIT,
+            &NO_WAIT,
+            &EXPIRES,
+        ],
+        output: "Rows read and inserted, and the batches committed before any failure",
+        example: "tursobench-cli import app.db new-items.csv --table items --types integer,text",
+    },
+    Command {
+        name: "migrate",
+        group: Group::Write,
+        summary: "Run additive DDL only while the schema is still the one it was written for",
+        database: true,
+        writes: Writes::Always,
+        args: &[&DATABASE, &MIGRATION, &APPROVAL, &WAIT, &NO_WAIT, &EXPIRES],
+        output: "Each statement's outcome; a schema that changed meanwhile runs nothing",
+        example: "tursobench-cli migrate app.db @add-columns.sql",
+    },
+    Command {
+        name: "checkpoint",
+        group: Group::Write,
+        summary: "Move the write-ahead log into the database file",
+        database: true,
+        writes: Writes::Always,
+        args: &[&DATABASE, &APPROVAL, &WAIT, &NO_WAIT, &EXPIRES],
+        output: "Whether the checkpoint completed",
+        example: "tursobench-cli checkpoint app.db",
+    },
+    Command {
+        name: "backup",
+        group: Group::Write,
+        summary: "A verified copy of a closed database in a new file",
+        database: true,
+        writes: Writes::Always,
+        args: &[&DATABASE, &BACKUP_TO, &APPROVAL, &WAIT, &NO_WAIT, &EXPIRES],
+        output: "Where the verified copy was published. Not while TursoBench has the database open",
+        example: "tursobench-cli backup app.db app-backup.db",
+    },
+    Command {
+        name: "approvals",
+        group: Group::Approvals,
+        summary: "List the writes waiting for approval, on every database",
+        database: false,
+        writes: Writes::Never,
+        args: &[],
+        output: "Each request: number, database, command, who asked and when it expires",
+        example: "tursobench-cli approvals",
+    },
+    Command {
+        name: "approvals show",
+        group: Group::Approvals,
+        summary: "Everything a request asks to run",
+        database: false,
+        writes: Writes::Never,
+        args: &[&APPROVAL_ID],
+        output: "The request: its command, SQL, parameters and arguments, and its state",
+        example: "tursobench-cli approvals show 12",
+    },
+    Command {
+        name: "approvals approve",
+        group: Group::Approvals,
+        summary: "Approve a write, typed at a terminal by a person (never from the session that asked)",
+        database: false,
+        writes: Writes::Never,
+        args: &[&APPROVAL_ID],
+        output: "The decision. Needs a terminal; asks for the PIN when one is set",
+        example: "tursobench-cli approvals approve 12",
+    },
+    Command {
+        name: "approvals reject",
+        group: Group::Approvals,
+        summary: "Reject a write; its asker may also withdraw its own request this way",
+        database: false,
+        writes: Writes::Never,
+        args: &[&APPROVAL_ID],
+        output: "The decision",
+        example: "tursobench-cli approvals reject 12",
+    },
+    Command {
+        name: "approvals pin",
+        group: Group::Approvals,
+        summary: "Set (or --clear) a PIN that terminal approvals must type",
+        database: false,
+        writes: Writes::Never,
+        args: &[&CLEAR],
+        output: "Whether a PIN is set. Needs a terminal",
+        example: "tursobench-cli approvals pin",
+    },
+    Command {
+        name: "sensitive",
+        group: Group::Approvals,
+        summary: "Whether this database's records keep SQL and parameters; change it at a terminal",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &SENSITIVITY],
+        output: "Whether the database is sensitive, and what was removed",
+        example: "tursobench-cli sensitive app.db off",
     },
 ];
 
