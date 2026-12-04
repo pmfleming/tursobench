@@ -221,8 +221,19 @@ pub static STATEMENT_TIMEOUT: Arg = option!(
     Some("30000"),
     "Stop a statement after this long (0 disables; at most 3600000)"
 );
+pub static STANDALONE: Arg = flag!(
+    "standalone",
+    "Never hand the command to a running TursoBench; open the file directly (busy while the app has it open)"
+);
 pub static HELP: Arg = flag!("help", "Show this command's help");
-pub static GLOBALS: &[&Arg] = &[&FORMAT, &TIMEOUT, &BUSY_TIMEOUT, &STATEMENT_TIMEOUT, &HELP];
+pub static GLOBALS: &[&Arg] = &[
+    &FORMAT,
+    &TIMEOUT,
+    &BUSY_TIMEOUT,
+    &STATEMENT_TIMEOUT,
+    &STANDALONE,
+    &HELP,
+];
 
 static DATABASE: Arg = positional!(
     "database",

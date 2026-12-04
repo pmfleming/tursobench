@@ -1,7 +1,7 @@
 //! The command line's flow: parse, record, run, record the outcome, print.
 use crate::{
     args::{self, Invocation},
-    caller, exec, help,
+    caller, control, exec, help,
     report::{Exit, Report},
     target::Standalone,
 };
@@ -141,6 +141,7 @@ fn recorded<'a>(
     database: &'a str,
     arguments: &'a str,
     parameters: Option<&'a str>,
+    attached: bool,
 ) -> NewAction<'a> {
     NewAction {
         database,
@@ -149,7 +150,7 @@ fn recorded<'a>(
         arguments: Some(arguments),
         sql: invocation.command.arg("sql").and(invocation.get("sql")),
         parameters,
-        attached: false,
+        attached,
     }
 }
 
@@ -191,8 +192,18 @@ fn database_command(invocation: &Invocation) -> Report {
         .and_then(|b| serde_json::to_string(&b).ok());
     let arguments = invocation.arguments().to_string();
     let sensitive = store.sensitive(&database).unwrap_or(true);
+    // A database the app has open is reached through the app.
+    let attachment = (!invocation.flag("standalone") && invocation.command.name != "check")
+        .then(|| control::find(&database))
+        .flatten();
     let action = match store.begin(
-        &recorded(invocation, &database, &arguments, parameters.as_deref()),
+        &recorded(
+            invocation,
+            &database,
+            &arguments,
+            parameters.as_deref(),
+            attachment.is_some(),
+        ),
         &caller,
         false,
     ) {
@@ -208,7 +219,10 @@ fn database_command(invocation: &Invocation) -> Report {
         database: database.clone(),
         sensitive,
     };
-    let report = run_recorded(invocation, &context, settings, timeout, report);
+    let report = match attachment.and_then(|a| a.run(invocation, &context, timeout)) {
+        Some(report) => report,
+        None => run_recorded(invocation, &context, settings, timeout, report),
+    };
     let state = if report.ok() {
         State::Done
     } else {

@@ -19,6 +19,14 @@ impl Env {
     fn state(&self) -> std::path::PathBuf {
         self.dir.path().join("state")
     }
+    /// A private `$XDG_RUNTIME_DIR`, so no test meets a real running app.
+    fn runtime(&self) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let root = self.dir.path().join("runtime");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
+        root
+    }
     fn database(&self, name: &str, statements: &[&str]) -> String {
         let path = self.dir.path().join(name);
         fixture::create(&path, statements);
@@ -34,7 +42,7 @@ impl Env {
             .args(args)
             .env("XDG_STATE_HOME", self.state())
             .env("TURSOBENCH_SESSION", "tests")
-            .env_remove("XDG_RUNTIME_DIR");
+            .env("XDG_RUNTIME_DIR", self.runtime());
         command
     }
     /// Exit code and parsed JSON output.
@@ -311,4 +319,55 @@ fn parallel_commands_share_the_activity_store_and_take_turns_on_one_file() {
         assert!(actions.iter().all(|a| a.state == State::Done));
     }
     assert!(Path::new(&env.state().join("tursobench/activity.db")).exists());
+}
+
+#[test]
+fn a_database_the_app_holds_is_reached_through_the_app() {
+    use std::{sync::Arc, time::Duration};
+    use tursobench_cli::{control, target::Standalone};
+    let env = Env::new();
+    let db = env.database("pets.db", PETS);
+    // Stand in for the app: a session that reserves the file, served on the
+    // control socket as the app serves its open databases.
+    let app = Standalone::open(
+        Path::new(&db),
+        tursobench_core::Access::ReadOnly,
+        Default::default(),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let shared = Arc::new(control::Shared::default());
+    shared.set(vec![control::Entry {
+        database: db.clone(),
+        remote: app.session().remote(),
+    }]);
+    let dir = env.runtime().join("tursobench");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let server = control::Server::start_in(&dir, shared).unwrap();
+
+    let (code, out) = env.run(&["info", &db]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["attached_to_app"], true);
+    let (code, out) = env.run(&["query", &db, "SELECT name FROM owners ORDER BY id"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["rows"][1][0], "Grace");
+    let (code, out) = env.run(&["query", &db, "DELETE FROM owners"]);
+    assert_eq!(code, 4, "{out}");
+    // Without the app, the file is busy: the app's session reserves it.
+    let (code, out) = env.run(&["tables", &db, "--standalone"]);
+    assert_eq!(code, 3, "{out}");
+
+    let store = env.store();
+    let session = store.sessions(&db, 10).unwrap()[0].id;
+    let actions = store.actions(session).unwrap();
+    assert!(actions[..3].iter().all(|a| a.attached));
+    assert!(!actions[3].attached);
+
+    // Once the app lets go, the CLI opens the file itself.
+    drop(server);
+    app.close().unwrap();
+    let (code, out) = env.run(&["info", &db]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["attached_to_app"], false);
 }

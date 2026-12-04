@@ -131,3 +131,48 @@ fn the_chat_lists_command_line_sessions_and_reopens_their_sql_with_parameters_un
         .unwrap();
     shown(&mut app, &ctx, "Session codex");
 }
+
+#[test]
+fn the_app_offers_its_open_database_to_the_command_line_tool() {
+    use std::os::unix::fs::PermissionsExt;
+    use tursobench_cli::{args, control, exec::Context};
+    let (dir, ctx, mut app) = fixture(
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY)",
+            "INSERT INTO t VALUES (7)",
+        ],
+        false,
+    );
+    let runtime = dir.path().join("runtime");
+    std::fs::create_dir(&runtime).unwrap();
+    std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
+    app._control = Some(control::Server::start_in(&runtime, app.attachable.clone()).unwrap());
+    super::wait_until(&mut app, &ctx, |a| !a.attachable.databases().is_empty());
+    let database = std::fs::canonicalize(&app.database.tools.database_scope)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(app.attachable.databases(), std::slice::from_ref(&database));
+
+    let attachment = control::find_in(&runtime, &database).expect("the app holds the database");
+    let line: Vec<String> = ["query", &database, "SELECT id FROM t"]
+        .map(str::to_owned)
+        .to_vec();
+    let invocation = args::parse(&line).unwrap();
+    let context = Context {
+        database: database.clone(),
+        sensitive: true,
+    };
+    let report = attachment
+        .run(&invocation, &context, Duration::from_secs(30))
+        .unwrap();
+    assert!(report.ok(), "{:?}", report.error);
+    assert_eq!(report.data["rows"][0][0], 7);
+
+    // A closed database is no longer offered.
+    super::close_and_wait(&mut app, &ctx);
+    app.poll(&ctx);
+    assert!(app.attachable.databases().is_empty());
+    assert!(control::find_in(&runtime, &database).is_none());
+}

@@ -76,6 +76,12 @@ pub struct App {
     recovery_store: crate::recovery::Store,
     /// What the command-line tool recorded, and the approvals it waits for.
     activity: crate::activity::Activity,
+    /// The open databases the command-line tool may run commands on, through
+    /// `control`; refreshed when sessions open, become ready or close.
+    attachable: std::sync::Arc<tursobench_cli::control::Shared>,
+    attached_sessions: Vec<u64>,
+    /// Held for its socket; dropping it stops answering the CLI.
+    _control: Option<tursobench_cli::control::Server>,
     polling_background: bool,
     sidebar_search: database_navigation::Search,
     smoke: Option<smoke::Smoke>,
@@ -126,6 +132,7 @@ impl App {
         let smoke = args.get(1).is_some_and(|a| a == "--smoke-test");
         let recovery_wake = ctx.clone();
         let activity_wake = ctx.clone();
+        let attachable = std::sync::Arc::new(tursobench_cli::control::Shared::default());
         let mut app = Self {
             // Tests and smoke runs never ask the user's own agent CLIs anything.
             accounts: assistant_accounts::State {
@@ -141,6 +148,12 @@ impl App {
             next_workspace: 2,
             recovery_store: crate::recovery::Store::start(move || recovery_wake.request_repaint()),
             activity: crate::activity::Activity::start(move || activity_wake.request_repaint()),
+            attachable: attachable.clone(),
+            attached_sessions: vec![],
+            // Tests and smoke runs never answer a real command-line tool.
+            _control: (!cfg!(test) && !smoke)
+                .then(|| tursobench_cli::control::Server::start(attachable).ok())
+                .flatten(),
             polling_background: false,
             sidebar_search: database_navigation::Search {
                 focus: true,

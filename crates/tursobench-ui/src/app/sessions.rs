@@ -308,9 +308,38 @@ impl App {
         self.polling_background = false;
         self.poll_active(ctx);
         self.settle_sidebar_closes();
+        self.publish_attachable();
         if self.quit {
             self.continue_quit(ctx);
         }
+    }
+    /// Offers every open, ready session to the command-line tool, keyed by
+    /// the database's canonical path, whenever that set changes.
+    pub(super) fn publish_attachable(&mut self) {
+        fn ready(d: &DatabaseWorkspace) -> Option<&Session> {
+            d.session.as_ref().filter(|_| d.ready && !d.closing)
+        }
+        let workspaces = || std::iter::once(&self.database).chain(self.parked.values());
+        let sessions: Vec<u64> = workspaces()
+            .filter_map(|d| ready(d).map(|s| s.id))
+            .collect();
+        if sessions == self.attached_sessions {
+            return;
+        }
+        let entries = workspaces()
+            .filter_map(|d| {
+                let session = ready(d)?;
+                let database = std::fs::canonicalize(&d.tools.database_scope)
+                    .ok()
+                    .and_then(|p| p.to_str().map(str::to_owned))?;
+                Some(tursobench_cli::control::Entry {
+                    database,
+                    remote: session.remote(),
+                })
+            })
+            .collect();
+        self.attachable.set(entries);
+        self.attached_sessions = sessions;
     }
     pub(super) fn cancel_database_review(&mut self) {
         if self.database.retained() {

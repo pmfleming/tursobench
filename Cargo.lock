@@ -4872,6 +4872,7 @@ dependencies = [
  "turso",
  "tursobench-assistant",
  "tursobench-blob",
+ "tursobench-cli",
  "tursobench-core",
  "tursobench-db",
  "winit",

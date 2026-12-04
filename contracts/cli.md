@@ -53,6 +53,28 @@ Ctrl-C, SIGTERM or SIGHUP stop a running read, close the session (releasing
 its locks) and record the command as failed with kind `interrupted`. A second
 signal exits at once.
 
+## Attaching to the app
+
+A database open in TursoBench is reserved by the app's session, so the CLI
+cannot open it. Instead the app listens on `control-<pid>.sock` in this
+user's private runtime folder (`$XDG_RUNTIME_DIR/tursobench`, mode 0700; the
+socket is 0600) and answers only peers with the same UID. Before opening a
+file, the CLI asks each such socket which databases it holds (by canonical
+path, waiting at most a second each). If one holds the database, the CLI
+sends it the whole command and prints the report it returns; the app runs it
+on its own session with the same code. `info` reports `attached_to_app`, and
+the record marks the command as run by the app.
+
+The app offers a database only while its session is open and ready, and
+stops when it closes. Reads still use the `query_only` lane, so they see
+committed data only and never join a transaction open in the app's editor.
+If the app lets go between the question and the command, the CLI opens the
+file itself. `--standalone` never asks the app; while the app holds the file
+it is then busy (exit 3). An interrupted CLI stops waiting, but a command the
+app is already running continues until it ends or reaches `--timeout`.
+
+Leftover sockets of apps that have exited are removed when found.
+
 ## Output
 
 On a terminal the default format is a table; otherwise JSON:
@@ -219,6 +241,7 @@ Example: `tursobench-cli query app.db 'SELECT id, title FROM items WHERE status 
 | `--timeout <seconds>` | 60 | How long to wait for the database to answer each request |
 | `--busy-timeout <ms>` | 250 | How long a locked database is retried (0-5000 ms) |
 | `--statement-timeout <ms>` | 30000 | Stop a statement after this long (0 disables; at most 3600000) |
+| `--standalone` |  | Never hand the command to a running TursoBench; open the file directly (busy while the app has it open) |
 | `--help` |  | Show this command's help |
 
 ### Exit codes

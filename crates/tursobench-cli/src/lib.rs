@@ -5,6 +5,7 @@
 pub mod args;
 pub mod caller;
 pub mod cells;
+pub mod control;
 pub mod exec;
 pub mod help;
 pub mod report;
