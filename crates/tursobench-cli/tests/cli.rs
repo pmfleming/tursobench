@@ -371,3 +371,264 @@ fn a_database_the_app_holds_is_reached_through_the_app() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(out["result"]["attached_to_app"], false);
 }
+
+#[test]
+fn rows_page_filter_and_follow_relationships() {
+    let env = Env::new();
+    let mut statements = PETS.to_vec();
+    let more: Vec<String> = (3..=25)
+        .map(|i| {
+            format!(
+                "INSERT INTO pets VALUES ({i}, {}, 'pet {i}', NULL)",
+                i % 2 + 1
+            )
+        })
+        .collect();
+    statements.extend(more.iter().map(String::as_str));
+    let db = env.database("pets.db", &statements);
+
+    // Pages follow each other through next_page, filtered and sorted.
+    let mut seen = vec![];
+    let mut after: Option<String> = None;
+    loop {
+        let mut args = vec![
+            "rows", &db, "pets", "--where", "owner=1", "--sort", "-id", "--rows", "5",
+        ];
+        let token;
+        if let Some(t) = &after {
+            token = t.clone();
+            args.extend(["--after", &token]);
+        }
+        let (code, out) = env.run(&args);
+        assert_eq!(code, 0, "{out}");
+        let rows = out["result"]["rows"].as_array().unwrap();
+        seen.extend(rows.iter().map(|r| r[0].as_i64().unwrap()));
+        match out["result"]["next_page"].as_str() {
+            Some(t) => after = Some(t.into()),
+            None => break,
+        }
+    }
+    let expected: Vec<i64> = (1..=25)
+        .rev()
+        .filter(|i| *i == 1 || (*i >= 3 && i % 2 == 0))
+        .collect();
+    assert_eq!(seen, expected);
+    // A token only continues the query it came from.
+    let (code, _) = env.run(&[
+        "rows",
+        &db,
+        "pets",
+        "--after",
+        after.as_deref().unwrap_or("00"),
+    ]);
+    assert_eq!(code, 2);
+
+    let (code, out) = env.run(&[
+        "count",
+        &db,
+        "pets",
+        "--where",
+        "owner=2",
+        "--in",
+        "id=[2,3,4]",
+    ]);
+    assert_eq!(
+        (code, out["result"]["count"].clone()),
+        (0, serde_json::json!(2))
+    );
+
+    let (code, out) = env.run(&["row", &db, "pets", "--key", "id=1"]);
+    assert_eq!(code, 0);
+    assert_eq!(out["result"]["row"]["photo"]["kind"], "png");
+    let (code, out) = env.run(&["row", &db, "pets", "--key", "id=999"]);
+    assert_eq!(code, 1, "{out}");
+
+    let (code, out) = env.run(&["refs", &db, "owners", "--key", "id=1", "--rows", "2"]);
+    assert_eq!(code, 0, "{out}");
+    let referring = &out["result"]["referred_by"][0];
+    assert_eq!(
+        (referring["table"].as_str(), referring["count"].as_i64()),
+        (Some("pets"), Some(12))
+    );
+    assert_eq!(referring["rows"].as_array().unwrap().len(), 2);
+    let (code, out) = env.run(&["refs", &db, "pets", "--key", "id=1"]);
+    assert_eq!(code, 0);
+    assert_eq!(out["result"]["refers_to"][0]["row"]["name"], "Ada");
+
+    let (code, out) = env.run(&["relationships", &db]);
+    assert_eq!(code, 0);
+    assert!(
+        out["result"]["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["foreign_keys"][0]["references"] == "owners")
+    );
+    let (code, out) = env.run(&["profile", &db, "pets", "--column", "owner"]);
+    assert_eq!(code, 0, "{out}");
+    let (code, out) = env.run(&["doctor", &db]);
+    assert_eq!(
+        (code, out["result"]["healthy"].clone()),
+        (0, serde_json::json!(true))
+    );
+}
+
+#[test]
+fn values_are_read_whole_searched_and_saved_exactly() {
+    let env = Env::new();
+    let db = env.database(
+        "notes.db",
+        &[
+            "CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT, data BLOB, id16 BLOB)",
+            "INSERT INTO notes VALUES (1, 'start' || printf('%.200000c', 'x') || 'end', zeroblob(100000), x'0123456789ab4def8123456789abcdef')",
+        ],
+    );
+    let (code, out) = env.run(&["value", &db, "notes", "--key", "id=1", "--column", "body"]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["bytes"], 200_008);
+    assert_eq!(out["result"]["held_in_session"], true);
+    let (_, out) = env.run(&[
+        "value", &db, "notes", "--key", "id=1", "--column", "body", "--as", "text", "--offset",
+        "200005",
+    ]);
+    assert_eq!(out["result"]["text"], "end");
+    let (_, out) = env.run(&[
+        "value",
+        &db,
+        "notes",
+        "--key",
+        "id=1",
+        "--column",
+        "body",
+        "--find-text",
+        "end",
+    ]);
+    assert_eq!(out["result"]["found_at"], 200_005);
+    let saved = env.dir.path().join("body.txt");
+    let (code, _) = env.run(&[
+        "value",
+        &db,
+        "notes",
+        "--key",
+        "id=1",
+        "--column",
+        "body",
+        "--save",
+        saved.to_str().unwrap(),
+    ]);
+    assert_eq!(code, 0);
+    assert_eq!(std::fs::metadata(&saved).unwrap().len(), 200_008);
+    // Saving never replaces a file.
+    let (code, _) = env.run(&[
+        "value",
+        &db,
+        "notes",
+        "--key",
+        "id=1",
+        "--column",
+        "body",
+        "--save",
+        saved.to_str().unwrap(),
+    ]);
+    assert_ne!(code, 0);
+    let (_, out) = env.run(&[
+        "value", &db, "notes", "--key", "id=1", "--column", "id16", "--as", "decode",
+    ]);
+    assert_eq!(
+        out["result"]["decoded"]["value"],
+        "01234567-89ab-4def-8123-456789abcdef"
+    );
+    let (_, out) = env.run(&[
+        "value", &db, "notes", "--key", "id=1", "--column", "data", "--as", "hex", "--length", "4",
+    ]);
+    assert_eq!(out["result"]["hex"], "00000000");
+}
+
+#[test]
+fn sql_tools_scripts_exports_and_previews() {
+    let env = Env::new();
+    let db = env.database("pets.db", PETS);
+    let (code, out) = env.run(&["sql", "check", "SELECT 1; UPDATE t SET a = :a"]);
+    assert_eq!(code, 0);
+    assert_eq!(out["result"]["statements"][1]["query_accepts"], false);
+    assert_eq!(out["result"]["statements"][1]["parameters"][0], ":a");
+    let (_, out) = env.run(&["sql", "split", "SELECT ';'; SELECT 2"]);
+    assert_eq!(out["result"]["statements"].as_array().unwrap().len(), 2);
+
+    let (code, out) = env.run(&[
+        "script",
+        &db,
+        "SELECT count(*) FROM pets; SELECT name FROM owners WHERE id = :id",
+        "--params",
+        r#"{":id": 2}"#,
+    ]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["statements"][1]["rows"][0][0], "Grace");
+    // One write anywhere refuses the whole script before anything runs.
+    let (code, _) = env.run(&["script", &db, "SELECT 1; DELETE FROM pets"]);
+    assert_eq!(code, 4);
+
+    let (code, out) = env.run(&["explain", &db, "SELECT * FROM pets WHERE owner = 1"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out["result"]["rows"].to_string().contains("pets_owner"));
+
+    let file = env.dir.path().join("pets.jsonl");
+    let (code, out) = env.run(&[
+        "export",
+        &db,
+        file.to_str().unwrap(),
+        "--table",
+        "pets",
+        "--sort",
+        "-id",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["rows"], 2);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.lines().last().unwrap().contains(r#""rows":2"#));
+    let (code, _) = env.run(&["export", &db, file.to_str().unwrap(), "--table", "pets"]);
+    assert_ne!(code, 0, "exports never overwrite");
+    let other = env.dir.path().join("x.jsonl");
+    let (code, _) = env.run(&[
+        "export",
+        &db,
+        other.to_str().unwrap(),
+        "--sql",
+        "DELETE FROM pets",
+    ]);
+    assert_eq!(code, 4);
+
+    let csv = env.dir.path().join("in.csv");
+    std::fs::write(&csv, "a,b\n1,x\n2,\\N\n").unwrap();
+    let (code, out) = env.run(&["import", "preview", &db, csv.to_str().unwrap()]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["columns"], serde_json::json!(["a", "b"]));
+    assert!(out["result"]["rows"][1][1].is_null());
+
+    let other = env.database(
+        "other.db",
+        &["CREATE TABLE owners(id INTEGER PRIMARY KEY, name TEXT NOT NULL, email TEXT)"],
+    );
+    let (code, out) = env.run(&["schema", "diff", &db, &other]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(out["result"]["identical"], false);
+
+    let (code, out) = env.run(&["find", env.dir.path().to_str().unwrap()]);
+    assert_eq!(code, 0);
+    // The test's own activity store is a database file too.
+    let found: Vec<_> = out["result"]["databases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["path"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(found.contains(&db) && found.contains(&other), "{found:?}");
+    let (_, help) = env.run(&["help", "--json"]);
+    assert!(
+        help["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["operation"] == "Admin" && o["withheld"].is_string())
+    );
+}

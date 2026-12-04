@@ -28,6 +28,20 @@ pub fn run(invocation: &Invocation, target: &dyn Target, context: &Context) -> R
         "tables" => tables(invocation, target, report),
         "describe" => describe(invocation, target, report),
         "query" => query(invocation, target, report),
+        "doctor" => crate::schema::doctor(target, report),
+        "ddl" => crate::schema::ddl(invocation, target, report),
+        "relationships" => crate::schema::relationships(target, report),
+        "schema diff" => crate::schema::diff(invocation, target, report),
+        "rows" => crate::rows::rows(invocation, target, report),
+        "row" => crate::rows::row(invocation, target, report),
+        "refs" => crate::rows::refs(invocation, target, report),
+        "count" => crate::rows::count(invocation, target, report),
+        "profile" => crate::rows::profile(invocation, target, report),
+        "explain" => crate::sqltools::explain(invocation, target, report),
+        "script" => crate::sqltools::script(invocation, target, report),
+        "value" => crate::values::value(invocation, target, report),
+        "export" => crate::transfer::export(invocation, target, report),
+        "import preview" => crate::transfer::import_preview(invocation, target, report),
         other => Err(Step::Failed(Failure::input(format!(
             "`{other}` does not run against a database session"
         )))),
@@ -68,7 +82,7 @@ impl From<Failure> for Step {
         Step::Failed(failure)
     }
 }
-type Outcome = Result<Report, Step>;
+pub(crate) type Outcome = Result<Report, Step>;
 
 /// The rows, columns and completion of a streamed result.
 #[derive(Default)]
@@ -246,7 +260,7 @@ fn query(invocation: &Invocation, target: &dyn Target, report: Report) -> Outcom
 }
 
 /// The first value of a one-row read on the read lane.
-fn single(target: &dyn Target, operation: Operation) -> Result<Option<Value>, Failure> {
+pub(crate) fn single(target: &dyn Target, operation: Operation) -> Result<Option<Value>, Failure> {
     let out = succeeded(target.call(operation)?)?;
     Ok(out
         .rows

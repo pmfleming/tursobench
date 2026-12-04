@@ -248,6 +248,8 @@ impl Report {
         }
         match printed {
             Ok(()) => self.exit,
+            // A reader that stopped early (`| head`) is not an error.
+            Err(e) if e.contains("os error 32") => self.exit,
             Err(e) => {
                 let _ = writeln!(err, "error: {e}");
                 if self.ok() { Exit::Usage } else { self.exit }

@@ -115,6 +115,13 @@ pub fn main(argv: Vec<String>) -> u8 {
             );
             Exit::Ok.code()
         }
+        _ if !invocation.command.database => {
+            let report = match invocation.command.name {
+                "find" => crate::transfer::find(&invocation),
+                _ => crate::sqltools::offline(&invocation),
+            };
+            report.render(&format, &mut out, &mut err).code()
+        }
         _ => {
             let report = database_command(&invocation);
             report.render(&format, &mut out, &mut err).code()

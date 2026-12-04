@@ -320,6 +320,214 @@ static SHELL: Arg = positional!(
     "Shell to complete for"
 );
 
+macro_rules! repeated {
+    ($name:literal, $placeholder:literal, $required:expr, $help:literal) => {
+        Arg {
+            name: $name,
+            positional: false,
+            kind: Kind::Text,
+            required: $required,
+            repeat: true,
+            default: None,
+            placeholder: $placeholder,
+            help: $help,
+        }
+    };
+}
+static TABLE: Arg = positional!(
+    "table",
+    "table",
+    Kind::Text,
+    "Table or view name, exactly as stored"
+);
+static WHERE: Arg = repeated!(
+    "where",
+    "filter",
+    false,
+    "Keep rows where `column=value`; also !=, <, >, <=, >=, ~ (contains), `column:null` and `column:notnull`. The value is JSON if it parses, otherwise text. Repeatable; all must hold"
+);
+static IN: Arg = repeated!(
+    "in",
+    "column=[values]",
+    false,
+    "Keep rows whose column is one of a JSON array of values. Repeatable"
+);
+static SORT: Arg = repeated!(
+    "sort",
+    "column",
+    false,
+    "Order by a column; `-column` for descending. Repeatable, most significant first; the primary key breaks ties"
+);
+static PAGE_ROWS: Arg = option!(
+    "rows",
+    "n",
+    Kind::Integer,
+    Some("100"),
+    "Rows per page (1-1000)"
+);
+static OFFSET: Arg = option!(
+    "offset",
+    "n",
+    Kind::Integer,
+    Some("0"),
+    "Skip this many rows first"
+);
+static AFTER: Arg = option!(
+    "after",
+    "page",
+    Kind::Text,
+    None,
+    "Continue from the `next_page` token a previous page printed, with the same filters and order"
+);
+static COLUMNS: Arg = option!(
+    "columns",
+    "a,b",
+    Kind::Text,
+    None,
+    "Print only these columns, in this order"
+);
+static KEY: Arg = repeated!(
+    "key",
+    "column=value",
+    true,
+    "Identify the row by a column and its value (all primary-key columns, or any unique set). Repeatable"
+);
+static REF_ROWS: Arg = option!(
+    "rows",
+    "n",
+    Kind::Integer,
+    Some("20"),
+    "Referring rows shown per relationship (0-100)"
+);
+static COLUMN: Arg = option!("column", "column", Kind::Text, None, "Only this column");
+static SAMPLE: Arg = option!(
+    "sample",
+    "n",
+    Kind::Integer,
+    None,
+    "Profile only the first n rows (1-100000), not the whole table"
+);
+static OTHER: Arg = positional!(
+    "other",
+    "other",
+    Kind::Path,
+    "The database to compare with; differences say what would change this one to match it"
+);
+static BYTECODE: Arg = flag!(
+    "bytecode",
+    "The engine's bytecode instead of the query plan"
+);
+static VALUE_COLUMN: Arg = Arg {
+    name: "column",
+    positional: false,
+    kind: Kind::Text,
+    required: true,
+    repeat: false,
+    default: None,
+    placeholder: "column",
+    help: "The column holding the value",
+};
+static AS: Arg = option!(
+    "as",
+    "view",
+    Kind::Choice(&["summary", "hex", "text", "base64", "decode"]),
+    Some("summary"),
+    "summary: size and kind; hex, text or base64: the bytes from --offset; decode: UUID, vector, image size, JSON, JSONB, BSON, CBOR, plist or geometry"
+);
+static VALUE_OFFSET: Arg = option!(
+    "offset",
+    "n",
+    Kind::Integer,
+    Some("0"),
+    "First byte to show or search from"
+);
+static LENGTH: Arg = option!(
+    "length",
+    "n",
+    Kind::Integer,
+    Some("65536"),
+    "Most bytes to show (at most 1048576)"
+);
+static SAVE: Arg = option!(
+    "save",
+    "path",
+    Kind::Path,
+    None,
+    "Write the exact bytes to a new file (never overwrites)"
+);
+static FIND_HEX: Arg = option!(
+    "find",
+    "hex",
+    Kind::Text,
+    None,
+    "Find these bytes (hex) and print where"
+);
+static FIND_TEXT: Arg = option!(
+    "find-text",
+    "text",
+    Kind::Text,
+    None,
+    "Find this UTF-8 text and print where"
+);
+static DESTINATION: Arg = positional!(
+    "destination",
+    "file",
+    Kind::Path,
+    "A new .jsonl file (never overwrites)"
+);
+static FROM_TABLE: Arg = option!(
+    "table",
+    "table",
+    Kind::Text,
+    None,
+    "Export every row of this table, in --sort order, kept by --where/--in"
+);
+static FROM_SQL: Arg = option!(
+    "sql",
+    "sql",
+    Kind::Sql,
+    None,
+    "Export every row of this read (SELECT, or EXPLAIN of one); `-` or `@file` read it"
+);
+static SOURCE: Arg = positional!("file", "file", Kind::Path, "The file to read");
+static IMPORT_FORMAT: Arg = option!(
+    "format-in",
+    "format",
+    Kind::Choice(&["jsonl", "json", "csv", "tsv"]),
+    None,
+    "The file's format; by default from its extension"
+);
+static NULL_MARKER: Arg = option!(
+    "null",
+    "text",
+    Kind::Text,
+    Some("\\N"),
+    "Unquoted text that means NULL in CSV and TSV"
+);
+static FOLDERS: Arg = Arg {
+    name: "folder",
+    positional: true,
+    kind: Kind::Path,
+    required: false,
+    repeat: false,
+    default: None,
+    placeholder: "folder",
+    help: "Where to look (default: the current folder)",
+};
+static DEPTH: Arg = option!(
+    "depth",
+    "n",
+    Kind::Integer,
+    Some("4"),
+    "How many folders deep to look (0-12)"
+);
+static SQL_ONLY: Arg = positional!(
+    "sql",
+    "sql",
+    Kind::Sql,
+    "SQL text; `-` reads standard input, `@file` reads a file"
+);
+
 pub static COMMANDS: &[Command] = &[
     Command {
         name: "help",
@@ -390,6 +598,218 @@ pub static COMMANDS: &[Command] = &[
         args: &[&DATABASE, &SQL, &PARAMS, &PARAM, &ROWS, &BYTES, &CELL_BYTES],
         output: "Columns and rows, how many rows were seen and whether the result was cut",
         example: "tursobench-cli query app.db 'SELECT id, title FROM items WHERE status = ?' --param open",
+    },
+    Command {
+        name: "find",
+        group: Group::Locate,
+        summary: "Find Turso and SQLite database files under a folder, by their header",
+        database: false,
+        writes: Writes::Never,
+        args: &[&FOLDERS, &DEPTH],
+        output: "Rows of path, size and whether each could be opened now",
+        example: "tursobench-cli find ~/projects --depth 3",
+    },
+    Command {
+        name: "doctor",
+        group: Group::Locate,
+        summary: "Integrity and foreign-key checks, with journal mode and free pages",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE],
+        output: "healthy, and each problem found (a full scan; it may be slow)",
+        example: "tursobench-cli doctor app.db",
+    },
+    Command {
+        name: "ddl",
+        group: Group::Schema,
+        summary: "The CREATE statement of one table, view, index or trigger, however long",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &NAME],
+        output: "The statement as stored",
+        example: "tursobench-cli ddl app.db items",
+    },
+    Command {
+        name: "relationships",
+        group: Group::Schema,
+        summary: "Every table with its primary key and the foreign keys it declares",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE],
+        output: "Tables and their foreign keys; as rows, one per foreign key",
+        example: "tursobench-cli relationships app.db --format table",
+    },
+    Command {
+        name: "schema diff",
+        group: Group::Schema,
+        summary: "Compare two schemas object by object, with additive migration drafts",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &OTHER],
+        output: "Each added, removed or changed object, its details and a migration draft when one is safe",
+        example: "tursobench-cli schema diff app.db app-next.db",
+    },
+    Command {
+        name: "rows",
+        group: Group::Rows,
+        summary: "Page through a table's rows with filters and sorting",
+        database: true,
+        writes: Writes::Never,
+        args: &[
+            &DATABASE,
+            &TABLE,
+            &WHERE,
+            &IN,
+            &SORT,
+            &PAGE_ROWS,
+            &OFFSET,
+            &AFTER,
+            &COLUMNS,
+            &CELL_BYTES,
+        ],
+        output: "One page of rows, and next_page to pass to --after for the next",
+        example: "tursobench-cli rows app.db items --where status=open --sort -priority --rows 50",
+    },
+    Command {
+        name: "row",
+        group: Group::Rows,
+        summary: "One row by its key, every column",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &TABLE, &KEY, &CELL_BYTES],
+        output: "The row as an object of column values",
+        example: "tursobench-cli row app.db items --key id=42",
+    },
+    Command {
+        name: "refs",
+        group: Group::Rows,
+        summary: "What one row refers to, and every row that refers to it",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &TABLE, &KEY, &REF_ROWS],
+        output: "Parents this row's foreign keys name, then each referring table with a count and rows",
+        example: "tursobench-cli refs app.db projects --key id=1",
+    },
+    Command {
+        name: "count",
+        group: Group::Rows,
+        summary: "Count a table's rows, optionally filtered (a full scan)",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &TABLE, &WHERE, &IN],
+        output: "The count",
+        example: "tursobench-cli count app.db items --where status=open",
+    },
+    Command {
+        name: "profile",
+        group: Group::Rows,
+        summary: "Per-column nulls, distinct values, ranges, lengths and averages",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &TABLE, &COLUMN, &SAMPLE],
+        output: "One row per metric, one column per profiled column (up to 24; name one for wider tables)",
+        example: "tursobench-cli profile app.db items --sample 10000",
+    },
+    Command {
+        name: "explain",
+        group: Group::Sql,
+        summary: "The query plan (or bytecode) of a statement, without running it",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &SQL, &PARAMS, &PARAM, &BYTECODE],
+        output: "The plan's rows",
+        example: "tursobench-cli explain app.db 'SELECT * FROM items WHERE project_id = 3'",
+    },
+    Command {
+        name: "script",
+        group: Group::Sql,
+        summary: "Run several reads in order, each checked like `query`",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &SQL, &PARAMS, &ROWS, &BYTES, &CELL_BYTES],
+        output: "One result per statement; the first failure stops the rest",
+        example: "tursobench-cli script app.db @report.sql --params '{\":since\": \"2026-01-01\"}'",
+    },
+    Command {
+        name: "sql check",
+        group: Group::Sql,
+        summary: "Parse SQL with Turso's parser and say what each statement would do",
+        database: false,
+        writes: Writes::Never,
+        args: &[&SQL_ONLY],
+        output: "Each statement, whether `query` accepts it, and its parameters",
+        example: "tursobench-cli sql check 'SELECT * FROM t WHERE id = :id'",
+    },
+    Command {
+        name: "sql split",
+        group: Group::Sql,
+        summary: "Split a script into statements the way the engine reads it",
+        database: false,
+        writes: Writes::Never,
+        args: &[&SQL_ONLY],
+        output: "The statements, in order",
+        example: "tursobench-cli sql split @migration.sql",
+    },
+    Command {
+        name: "sql params",
+        group: Group::Sql,
+        summary: "The parameters a statement takes, and a --params template",
+        database: false,
+        writes: Writes::Never,
+        args: &[&SQL_ONLY],
+        output: "Parameter names in order and a JSON template",
+        example: "tursobench-cli sql params 'SELECT * FROM t WHERE a = :a AND b = ?2'",
+    },
+    Command {
+        name: "value",
+        group: Group::Values,
+        summary: "Read, decode, search or save one value whole, however large",
+        database: true,
+        writes: Writes::Never,
+        args: &[
+            &DATABASE,
+            &TABLE,
+            &KEY,
+            &VALUE_COLUMN,
+            &AS,
+            &VALUE_OFFSET,
+            &LENGTH,
+            &SAVE,
+            &FIND_HEX,
+            &FIND_TEXT,
+        ],
+        output: "The value's size and kind, the bytes or decoding asked for, a match offset, or the saved file",
+        example: "tursobench-cli value app.db pets --key id=1 --column photo --save photo.png",
+    },
+    Command {
+        name: "export",
+        group: Group::Transfer,
+        summary: "Stream every row of a table or a read to a new typed JSONL file",
+        database: true,
+        writes: Writes::Never,
+        args: &[
+            &DATABASE,
+            &DESTINATION,
+            &FROM_TABLE,
+            &FROM_SQL,
+            &WHERE,
+            &IN,
+            &SORT,
+            &PARAMS,
+            &PARAM,
+        ],
+        output: "Rows written; the file ends with an exact row count",
+        example: "tursobench-cli export app.db items.jsonl --table items --where status=open",
+    },
+    Command {
+        name: "import preview",
+        group: Group::Transfer,
+        summary: "Read the first rows of a JSONL, JSON, CSV or TSV file as an import would",
+        database: true,
+        writes: Writes::Never,
+        args: &[&DATABASE, &SOURCE, &IMPORT_FORMAT, &NULL_MARKER],
+        output: "The file's columns and up to ten rows",
+        example: "tursobench-cli import preview app.db new-items.csv",
     },
 ];
 

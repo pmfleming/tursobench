@@ -53,6 +53,52 @@ Ctrl-C, SIGTERM or SIGHUP stop a running read, close the session (releasing
 its locks) and record the command as failed with kind `interrupted`. A second
 signal exits at once.
 
+### Rows and paging
+
+`rows` reads a table page by page on the app's browse path: filters bind
+typed values, identifiers are quoted, and ties are broken by the primary
+key. A page that may have more rows prints `next_page`, an opaque token for
+`--after`. It names the table, the filters and the order, and is refused
+with any others. When the table has a non-null primary key of up to eight
+columns, the token seeks past the last row; otherwise it continues by
+offset. No snapshot spans pages: committed changes between pages can move
+rows. A full page always offers a token, so the last page can be empty.
+
+`refs` reads what a row's foreign keys name and every table whose foreign
+keys name the row, with counts and up to `--rows` referring rows each.
+Implicit parent keys resolve through the parent's ordered primary key.
+
+### Large values
+
+A row's value longer than the cell budget stays in the session as a handle
+(64 MiB per value, 256 MiB per session). `value` reads it in 64 KiB requests
+(`--as hex|text|base64`, from `--offset`, at most 1 MiB per command), loads it
+whole up to 16 MiB to decode it (UUID, vector, image size, JSON, JSONB, BSON,
+CBOR, plist, geometry), searches it for 1-1,024 bytes from an offset, or
+saves its exact bytes to a new file with atomic, no-overwrite publication.
+Handles end with the command, so each command looks the row up again.
+
+### Transfers
+
+`export` streams every row of a table (with `--where`, `--in` and `--sort`)
+or of a read to a new typed JSONL v2 file with an exact final row count,
+published atomically and never over an existing file. Its SQL passes the
+same gate as `query`. A query export runs on the session's editor
+connection, so, attached to the app, it can see a transaction the app's
+editor has open. `import preview` reads at most ten rows / 1 MiB of a JSONL,
+JSON, CSV or TSV file as an import would, and writes nothing.
+
+`schema diff` opens the other database read-only (it must not be open
+elsewhere) and lists added, removed and changed objects. The migration
+draft it prints is only text; nothing is run.
+
+### Coverage
+
+Every operation of the database layer is either reached by a command or
+withheld with a reason: `help --json` lists them under `operations`. The
+mapping is an exhaustive `match` in `crates/tursobench-cli/src/coverage.rs`,
+so a new operation does not compile until it is classified.
+
 ## Attaching to the app
 
 A database open in TursoBench is reserved by the app's session, so the CLI
@@ -110,6 +156,24 @@ commands, arguments, defaults and exit codes as one JSON document.
 | `tables` | never | List tables, views, indexes and triggers |
 | `describe` | never | Columns, primary key, indexes, foreign keys and DDL of one table or view |
 | `query` | never | Run one read: SELECT, EXPLAIN of a SELECT, or a PRAGMA that only reads |
+| `find` | never | Find Turso and SQLite database files under a folder, by their header |
+| `doctor` | never | Integrity and foreign-key checks, with journal mode and free pages |
+| `ddl` | never | The CREATE statement of one table, view, index or trigger, however long |
+| `relationships` | never | Every table with its primary key and the foreign keys it declares |
+| `schema diff` | never | Compare two schemas object by object, with additive migration drafts |
+| `rows` | never | Page through a table's rows with filters and sorting |
+| `row` | never | One row by its key, every column |
+| `refs` | never | What one row refers to, and every row that refers to it |
+| `count` | never | Count a table's rows, optionally filtered (a full scan) |
+| `profile` | never | Per-column nulls, distinct values, ranges, lengths and averages |
+| `explain` | never | The query plan (or bytecode) of a statement, without running it |
+| `script` | never | Run several reads in order, each checked like `query` |
+| `sql check` | never | Parse SQL with Turso's parser and say what each statement would do |
+| `sql split` | never | Split a script into statements the way the engine reads it |
+| `sql params` | never | The parameters a statement takes, and a --params template |
+| `value` | never | Read, decode, search or save one value whole, however large |
+| `export` | never | Stream every row of a table or a read to a new typed JSONL file |
+| `import preview` | never | Read the first rows of a JSONL, JSON, CSV or TSV file as an import would |
 
 ### `help`
 
@@ -232,6 +296,347 @@ tursobench-cli query <database> <sql> [--params <json>] [--param <value>...] [--
 Output: Columns and rows, how many rows were seen and whether the result was cut
 
 Example: `tursobench-cli query app.db 'SELECT id, title FROM items WHERE status = ?' --param open`
+
+### `find`
+
+Find Turso and SQLite database files under a folder, by their header
+
+```sh
+tursobench-cli find [<folder>] [--depth <n>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<folder>` | path |  | Where to look (default: the current folder) |
+| `--depth <n>` | integer | 4 | How many folders deep to look (0-12) |
+
+Output: Rows of path, size and whether each could be opened now
+
+Example: `tursobench-cli find ~/projects --depth 3`
+
+### `doctor`
+
+Integrity and foreign-key checks, with journal mode and free pages
+
+```sh
+tursobench-cli doctor <database>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+
+Output: healthy, and each problem found (a full scan; it may be slow)
+
+Example: `tursobench-cli doctor app.db`
+
+### `ddl`
+
+The CREATE statement of one table, view, index or trigger, however long
+
+```sh
+tursobench-cli ddl <database> <table>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+
+Output: The statement as stored
+
+Example: `tursobench-cli ddl app.db items`
+
+### `relationships`
+
+Every table with its primary key and the foreign keys it declares
+
+```sh
+tursobench-cli relationships <database>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+
+Output: Tables and their foreign keys; as rows, one per foreign key
+
+Example: `tursobench-cli relationships app.db --format table`
+
+### `schema diff`
+
+Compare two schemas object by object, with additive migration drafts
+
+```sh
+tursobench-cli schema diff <database> <other>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<other>` | path |  | The database to compare with; differences say what would change this one to match it |
+
+Output: Each added, removed or changed object, its details and a migration draft when one is safe
+
+Example: `tursobench-cli schema diff app.db app-next.db`
+
+### `rows`
+
+Page through a table's rows with filters and sorting
+
+```sh
+tursobench-cli rows <database> <table> [--where <filter>...] [--in <column=[values]>...] [--sort <column>...] [--rows <n>] [--offset <n>] [--after <page>] [--columns <a,b>] [--cell-bytes <n>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--where <filter>...` | text |  | Keep rows where `column=value`; also !=, <, >, <=, >=, ~ (contains), `column:null` and `column:notnull`. The value is JSON if it parses, otherwise text. Repeatable; all must hold |
+| `--in <column=[values]>...` | text |  | Keep rows whose column is one of a JSON array of values. Repeatable |
+| `--sort <column>...` | text |  | Order by a column; `-column` for descending. Repeatable, most significant first; the primary key breaks ties |
+| `--rows <n>` | integer | 100 | Rows per page (1-1000) |
+| `--offset <n>` | integer | 0 | Skip this many rows first |
+| `--after <page>` | text |  | Continue from the `next_page` token a previous page printed, with the same filters and order |
+| `--columns <a,b>` | text |  | Print only these columns, in this order |
+| `--cell-bytes <n>` | integer | 65536 | A longer value is kept as a size and its first 64 bytes; read it whole with `value` |
+
+Output: One page of rows, and next_page to pass to --after for the next
+
+Example: `tursobench-cli rows app.db items --where status=open --sort -priority --rows 50`
+
+### `row`
+
+One row by its key, every column
+
+```sh
+tursobench-cli row <database> <table> --key <column=value>... [--cell-bytes <n>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--key <column=value>...` | text |  | Identify the row by a column and its value (all primary-key columns, or any unique set). Repeatable |
+| `--cell-bytes <n>` | integer | 65536 | A longer value is kept as a size and its first 64 bytes; read it whole with `value` |
+
+Output: The row as an object of column values
+
+Example: `tursobench-cli row app.db items --key id=42`
+
+### `refs`
+
+What one row refers to, and every row that refers to it
+
+```sh
+tursobench-cli refs <database> <table> --key <column=value>... [--rows <n>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--key <column=value>...` | text |  | Identify the row by a column and its value (all primary-key columns, or any unique set). Repeatable |
+| `--rows <n>` | integer | 20 | Referring rows shown per relationship (0-100) |
+
+Output: Parents this row's foreign keys name, then each referring table with a count and rows
+
+Example: `tursobench-cli refs app.db projects --key id=1`
+
+### `count`
+
+Count a table's rows, optionally filtered (a full scan)
+
+```sh
+tursobench-cli count <database> <table> [--where <filter>...] [--in <column=[values]>...]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--where <filter>...` | text |  | Keep rows where `column=value`; also !=, <, >, <=, >=, ~ (contains), `column:null` and `column:notnull`. The value is JSON if it parses, otherwise text. Repeatable; all must hold |
+| `--in <column=[values]>...` | text |  | Keep rows whose column is one of a JSON array of values. Repeatable |
+
+Output: The count
+
+Example: `tursobench-cli count app.db items --where status=open`
+
+### `profile`
+
+Per-column nulls, distinct values, ranges, lengths and averages
+
+```sh
+tursobench-cli profile <database> <table> [--column <column>] [--sample <n>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--column <column>` | text |  | Only this column |
+| `--sample <n>` | integer |  | Profile only the first n rows (1-100000), not the whole table |
+
+Output: One row per metric, one column per profiled column (up to 24; name one for wider tables)
+
+Example: `tursobench-cli profile app.db items --sample 10000`
+
+### `explain`
+
+The query plan (or bytecode) of a statement, without running it
+
+```sh
+tursobench-cli explain <database> <sql> [--params <json>] [--param <value>...] [--bytecode]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<sql>` | sql |  | One SQL statement; `-` reads standard input, `@file` reads a file |
+| `--params <json>` | json |  | Parameter values: a JSON array for ?/?NNN, or an object keyed by name with its prefix (":id"). Blobs as {"type":"Blob","value":[bytes]} |
+| `--param <value>...` | text |  | One positional parameter, in order; JSON if it parses as JSON, otherwise text. Repeatable; not with --params |
+| `--bytecode` | flag |  | The engine's bytecode instead of the query plan |
+
+Output: The plan's rows
+
+Example: `tursobench-cli explain app.db 'SELECT * FROM items WHERE project_id = 3'`
+
+### `script`
+
+Run several reads in order, each checked like `query`
+
+```sh
+tursobench-cli script <database> <sql> [--params <json>] [--rows <n>] [--bytes <n>] [--cell-bytes <n>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<sql>` | sql |  | One SQL statement; `-` reads standard input, `@file` reads a file |
+| `--params <json>` | json |  | Parameter values: a JSON array for ?/?NNN, or an object keyed by name with its prefix (":id"). Blobs as {"type":"Blob","value":[bytes]} |
+| `--rows <n>` | integer | 1000 | Most rows kept (1-10000); the result says when it was cut |
+| `--bytes <n>` | integer | 8388608 | Most value bytes kept across the result (at most 8 MiB) |
+| `--cell-bytes <n>` | integer | 65536 | A longer value is kept as a size and its first 64 bytes; read it whole with `value` |
+
+Output: One result per statement; the first failure stops the rest
+
+Example: `tursobench-cli script app.db @report.sql --params '{":since": "2026-01-01"}'`
+
+### `sql check`
+
+Parse SQL with Turso's parser and say what each statement would do
+
+```sh
+tursobench-cli sql check <sql>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<sql>` | sql |  | SQL text; `-` reads standard input, `@file` reads a file |
+
+Output: Each statement, whether `query` accepts it, and its parameters
+
+Example: `tursobench-cli sql check 'SELECT * FROM t WHERE id = :id'`
+
+### `sql split`
+
+Split a script into statements the way the engine reads it
+
+```sh
+tursobench-cli sql split <sql>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<sql>` | sql |  | SQL text; `-` reads standard input, `@file` reads a file |
+
+Output: The statements, in order
+
+Example: `tursobench-cli sql split @migration.sql`
+
+### `sql params`
+
+The parameters a statement takes, and a --params template
+
+```sh
+tursobench-cli sql params <sql>
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<sql>` | sql |  | SQL text; `-` reads standard input, `@file` reads a file |
+
+Output: Parameter names in order and a JSON template
+
+Example: `tursobench-cli sql params 'SELECT * FROM t WHERE a = :a AND b = ?2'`
+
+### `value`
+
+Read, decode, search or save one value whole, however large
+
+```sh
+tursobench-cli value <database> <table> --key <column=value>... --column <column> [--as <view>] [--offset <n>] [--length <n>] [--save <path>] [--find <hex>] [--find-text <text>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<table>` | text |  | Table or view name, exactly as stored |
+| `--key <column=value>...` | text |  | Identify the row by a column and its value (all primary-key columns, or any unique set). Repeatable |
+| `--column <column>` | text |  | The column holding the value |
+| `--as <view>` | summary \| hex \| text \| base64 \| decode | summary | summary: size and kind; hex, text or base64: the bytes from --offset; decode: UUID, vector, image size, JSON, JSONB, BSON, CBOR, plist or geometry |
+| `--offset <n>` | integer | 0 | First byte to show or search from |
+| `--length <n>` | integer | 65536 | Most bytes to show (at most 1048576) |
+| `--save <path>` | path |  | Write the exact bytes to a new file (never overwrites) |
+| `--find <hex>` | text |  | Find these bytes (hex) and print where |
+| `--find-text <text>` | text |  | Find this UTF-8 text and print where |
+
+Output: The value's size and kind, the bytes or decoding asked for, a match offset, or the saved file
+
+Example: `tursobench-cli value app.db pets --key id=1 --column photo --save photo.png`
+
+### `export`
+
+Stream every row of a table or a read to a new typed JSONL file
+
+```sh
+tursobench-cli export <database> <file> [--table <table>] [--sql <sql>] [--where <filter>...] [--in <column=[values]>...] [--sort <column>...] [--params <json>] [--param <value>...]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<file>` | path |  | A new .jsonl file (never overwrites) |
+| `--table <table>` | text |  | Export every row of this table, in --sort order, kept by --where/--in |
+| `--sql <sql>` | sql |  | Export every row of this read (SELECT, or EXPLAIN of one); `-` or `@file` read it |
+| `--where <filter>...` | text |  | Keep rows where `column=value`; also !=, <, >, <=, >=, ~ (contains), `column:null` and `column:notnull`. The value is JSON if it parses, otherwise text. Repeatable; all must hold |
+| `--in <column=[values]>...` | text |  | Keep rows whose column is one of a JSON array of values. Repeatable |
+| `--sort <column>...` | text |  | Order by a column; `-column` for descending. Repeatable, most significant first; the primary key breaks ties |
+| `--params <json>` | json |  | Parameter values: a JSON array for ?/?NNN, or an object keyed by name with its prefix (":id"). Blobs as {"type":"Blob","value":[bytes]} |
+| `--param <value>...` | text |  | One positional parameter, in order; JSON if it parses as JSON, otherwise text. Repeatable; not with --params |
+
+Output: Rows written; the file ends with an exact row count
+
+Example: `tursobench-cli export app.db items.jsonl --table items --where status=open`
+
+### `import preview`
+
+Read the first rows of a JSONL, JSON, CSV or TSV file as an import would
+
+```sh
+tursobench-cli import preview <database> <file> [--format-in <format>] [--null <text>]
+```
+
+| Argument | Kind | Default | Meaning |
+| --- | --- | --- | --- |
+| `<database>` | path |  | Path to the Turso database file |
+| `<file>` | path |  | The file to read |
+| `--format-in <format>` | jsonl \| json \| csv \| tsv |  | The file's format; by default from its extension |
+| `--null <text>` | text | \N | Unquoted text that means NULL in CSV and TSV |
+
+Output: The file's columns and up to ten rows
+
+Example: `tursobench-cli import preview app.db new-items.csv`
 
 ### Global options
 

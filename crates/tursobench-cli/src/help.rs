@@ -42,6 +42,10 @@ pub fn json() -> Json {
         "recording": "Every command that names a database is recorded before it runs, and TursoBench shows the record in that database's chat history. A sensitive database (the default) keeps no SQL, parameters or arguments.",
         "global_options": spec::GLOBALS.iter().map(|a| arg_json(a)).collect::<Vec<_>>(),
         "commands": spec::COMMANDS.iter().map(command_json).collect::<Vec<_>>(),
+        "operations": crate::coverage::every().into_iter().map(|(name, coverage)| match coverage {
+            crate::coverage::Coverage::Commands(commands) => json!({"operation": name, "commands": commands}),
+            crate::coverage::Coverage::Withheld(reason) => json!({"operation": name, "withheld": reason}),
+        }).collect::<Vec<_>>(),
         "exit_codes": spec::EXITS.iter().map(|(code, name, meaning)| json!({"code": code, "name": name, "meaning": meaning})).collect::<Vec<_>>(),
     })
 }
