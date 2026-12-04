@@ -3,7 +3,7 @@ mod appearance;
 mod assistant_tools;
 mod desktop;
 mod discovery;
-mod export;
+use tursobench_db::export;
 #[cfg(test)]
 #[path = "../../tursobench-db/tests/common/local_fixtures.rs"]
 mod local_project_fixtures;

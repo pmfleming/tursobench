@@ -219,7 +219,8 @@ async fn validate_views(c: &Connection, text: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-async fn connect(
+/// A configured connection the engine keeps read-only (`PRAGMA query_only`).
+pub(crate) async fn query_only(
     db: &turso::Database,
     settings: tursobench_core::ConnectionSettings,
 ) -> Result<Connection, Failure> {
@@ -249,7 +250,7 @@ impl Tool {
     ) -> Reply {
         let c = match assistant {
             Some(c) => c,
-            None => assistant.insert(connect(db, settings).await?),
+            None => assistant.insert(query_only(db, settings).await?),
         };
         match self {
             Tool::ListTables => list(c).await,

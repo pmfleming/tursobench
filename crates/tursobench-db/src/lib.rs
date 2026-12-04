@@ -4,6 +4,7 @@ use tursobench_core::{
     Ticket, Value,
 };
 pub mod access;
+pub mod activity;
 pub mod admin;
 pub mod advice;
 pub mod assistant;
@@ -11,11 +12,14 @@ mod browse;
 pub mod completion;
 mod connection;
 mod edits;
+/// Retained-result writers shared by the app and the command-line tool.
+pub mod export;
 mod imports;
 mod inspection;
 mod observe;
 pub mod preferences;
 pub mod profile;
+pub mod remote;
 pub mod schema_compare;
 pub mod sql;
 mod transfers;
@@ -42,6 +46,9 @@ const EVENT_CAPACITY: usize = 8;
 struct DeliveryControl {
     requests: Mutex<std::collections::BTreeMap<u64, (bool, usize)>>,
     active_read: Mutex<Option<ActiveRead>>,
+    /// Requests whose events go to one caller's channel instead of the
+    /// session's event stream; `true` marks a request's last event.
+    routes: Mutex<std::collections::HashMap<u64, SyncSender<(Event, bool)>>>,
 }
 struct ActiveRead {
     request: u64,
@@ -93,6 +100,14 @@ pub enum Operation {
     Assistant {
         tool: assistant::Tool,
         reply: SyncSender<assistant::Reply>,
+    },
+    /// One read on a dedicated `query_only` connection that sees committed
+    /// data only: SELECT, EXPLAIN, or a PRAGMA that only reads. See
+    /// [`sql::validate_read`].
+    Read {
+        sql: String,
+        parameters: Bindings,
+        budget: Budget,
     },
     CaptureSchema,
     Migration {
@@ -234,6 +249,9 @@ impl Operation {
                 Self::Script {
                     sql, parameters, ..
                 }
+                | Self::Read {
+                    sql, parameters, ..
+                }
                 | Self::ExecuteBound {
                     sql, parameters, ..
                 }
@@ -319,6 +337,7 @@ pub struct Request {
 }
 pub struct Session {
     pub id: u64,
+    access: Access,
     commands: SyncSender<Request>,
     pub events: Receiver<Event>,
     discard: Arc<DeliveryControl>,
@@ -374,11 +393,15 @@ impl Session {
             })?;
         Ok(Self {
             id,
+            access,
             commands,
             events,
             discard,
             closing,
         })
+    }
+    pub fn access(&self) -> Access {
+        self.access
     }
     pub fn ticket(&self, request: u64, generation: u64) -> Ticket {
         Ticket {
@@ -429,6 +452,17 @@ impl Session {
             closing: self.closing.clone(),
         }
     }
+    /// A handle for blocking calls from other threads, whose events return to
+    /// the caller rather than the session's event stream.
+    pub fn remote(&self) -> remote::Remote {
+        remote::Remote {
+            id: self.id,
+            access: self.access,
+            commands: self.commands.clone(),
+            discard: self.discard.clone(),
+            closing: self.closing.clone(),
+        }
+    }
     pub fn discard_results(&self, request: u64) {
         self.discard.discard(request);
     }
@@ -468,6 +502,7 @@ mod tests {
             let (_events, events) = mpsc::channel();
             let session = Session {
                 id: 1,
+                access: tursobench_core::Access::ReadOnly,
                 commands,
                 events,
                 discard: Arc::default(),
@@ -499,3 +534,7 @@ mod tests {
         }
     }
 }
+#[cfg(test)]
+#[path = "../tests/common/fixture.rs"]
+#[allow(dead_code)]
+mod test_support;

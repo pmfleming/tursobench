@@ -4821,6 +4821,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tursobench-cli"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "turso",
+ "tursobench-blob",
+ "tursobench-core",
+ "tursobench-db",
+]
+
+[[package]]
 name = "tursobench-core"
 version = "0.1.0"
 dependencies = [

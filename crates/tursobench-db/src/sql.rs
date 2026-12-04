@@ -313,6 +313,92 @@ pub fn validate_single(sql: &str) -> Result<(), Failure> {
     Ok(())
 }
 
+/// PRAGMAs the read lane runs bare (`PRAGMA name`): each only reports.
+const READ_PRAGMAS: &[&str] = &[
+    "application_id",
+    "auto_vacuum",
+    "busy_timeout",
+    "cache_size",
+    "compile_options",
+    "database_list",
+    "encoding",
+    "foreign_key_check",
+    "foreign_keys",
+    "freelist_count",
+    "function_list",
+    "integrity_check",
+    "journal_mode",
+    "max_page_count",
+    "page_count",
+    "page_size",
+    "pragma_list",
+    "query_only",
+    "quick_check",
+    "schema_version",
+    "synchronous",
+    "table_list",
+    "user_version",
+];
+/// PRAGMAs the read lane also runs with one argument (`PRAGMA name(arg)`),
+/// which names what to report on rather than setting anything.
+const READ_PRAGMA_CALLS: &[&str] = &[
+    "foreign_key_check",
+    "foreign_key_list",
+    "index_info",
+    "index_list",
+    "index_xinfo",
+    "integrity_check",
+    "quick_check",
+    "table_info",
+    "table_list",
+    "table_xinfo",
+];
+
+/// The read lane's gate: exactly one SELECT (including `WITH`/`VALUES`), an
+/// EXPLAIN [QUERY PLAN] of one, or a PRAGMA that only reads. It runs on a `query_only` connection as well, so the engine refuses
+/// writes even if this gate were wrong.
+pub fn validate_read(sql: &str) -> Result<(), Failure> {
+    use turso_parser::ast::{PragmaBody, Stmt};
+    validate_single(sql)?;
+    validate_coordinated(sql)?;
+    let refuse = |what: &str| {
+        Err(Failure {
+            kind: tursobench_core::ErrorKind::ReadOnly,
+            message: format!("{what} can change the database; it needs an approved write"),
+        })
+    };
+    match parse_first(sql)? {
+        Some(
+            Cmd::Stmt(Stmt::Select(_))
+            | Cmd::Explain(Stmt::Select(_))
+            | Cmd::ExplainQueryPlan {
+                stmt: Stmt::Select(_),
+                ..
+            },
+        ) => Ok(()),
+        Some(Cmd::Stmt(Stmt::Pragma { name, body })) => {
+            let pragma = name.name.as_str().to_ascii_lowercase();
+            let allowed = match body {
+                None => READ_PRAGMAS.contains(&pragma.as_str()),
+                Some(PragmaBody::Call(_)) => READ_PRAGMA_CALLS.contains(&pragma.as_str()),
+                Some(PragmaBody::Equals(_)) => false,
+            };
+            if allowed {
+                Ok(())
+            } else {
+                refuse(&format!("PRAGMA {pragma} in this form"))
+            }
+        }
+        Some(_) => refuse("This statement"),
+        None => Err(Failure::input("Enter one SQL statement")),
+    }
+}
+
+/// Whether `sql` is a statement that starts, ends or names a transaction.
+pub fn controls_transaction(sql: &str) -> bool {
+    transaction_control(sql)
+}
+
 pub(crate) fn stoppable_read(sql: &str) -> bool {
     use turso_parser::ast::Stmt;
     matches!(

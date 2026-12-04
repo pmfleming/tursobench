@@ -58,6 +58,37 @@ impl Output {
         self.closing.load(Ordering::Acquire)
     }
     fn send(&self, ticket: Ticket, kind: EventKind) -> bool {
+        self.deliver(ticket, kind, false)
+    }
+    /// A routed request's events go to its caller; the rest to the stream.
+    fn deliver(&self, ticket: Ticket, kind: EventKind, last: bool) -> bool {
+        let route = self
+            .discard
+            .routes
+            .lock()
+            .unwrap()
+            .get(&ticket.request)
+            .cloned();
+        if let Some(route) = route {
+            let mut message = (Event { ticket, kind }, last);
+            loop {
+                match route.try_send(message) {
+                    // A disconnected caller timed out and left; nothing waits.
+                    Ok(()) | Err(TrySendError::Disconnected(_)) => break,
+                    Err(TrySendError::Full(m)) => {
+                        if self.discarded(ticket) {
+                            break;
+                        }
+                        message = m;
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                }
+            }
+            if last {
+                self.discard.routes.lock().unwrap().remove(&ticket.request);
+            }
+            return true;
+        }
         let discardable = matches!(kind, EventKind::Rows(_) | EventKind::Columns(_));
         if discardable && self.discarded(ticket) {
             return true;
@@ -89,7 +120,7 @@ impl Output {
     /// that it is no longer pending, so immediate ID reuse cannot race cleanup.
     fn finish(&self, ticket: Ticket, kind: EventKind) {
         self.discard.finished(ticket.request);
-        self.send(ticket, kind);
+        self.deliver(ticket, kind, true);
     }
 }
 pub(super) async fn worker(
@@ -137,6 +168,7 @@ pub(super) async fn worker(
         dirty_data: false,
         dirty_schema: false,
         assistant: None,
+        reader: None,
         tables: Default::default(),
     };
     let backup = worker.serve(ticket, &rx, &mut watch).await;
@@ -160,6 +192,8 @@ pub(super) async fn worker(
     // a user may immediately reopen in another access mode after this event.
     drop(admission);
     output.send(ticket, EventKind::Closed { rollback: cleanup });
+    // Requests still queued at close never run; their callers learn so now.
+    output.discard.routes.lock().unwrap().clear();
 }
 
 struct Worker<'a> {
@@ -175,6 +209,8 @@ struct Worker<'a> {
     dirty_data: bool,
     dirty_schema: bool,
     assistant: Option<Connection>,
+    /// The read lane's `query_only` connection, opened on first use.
+    reader: Option<Connection>,
     /// Table descriptors reused across pages until the schema changes.
     tables: crate::browse::Descriptors,
 }
@@ -302,8 +338,23 @@ impl<'a> Worker<'a> {
             self.settled("reopen before executing writes")?;
         }
         let tail = matches!(&operation, Operation::Browse(spec) if spec.options.tail);
+        let mut access = self.access;
         let query = match operation {
             Operation::Close => return Ok(None),
+            Operation::Read {
+                sql,
+                parameters,
+                budget,
+            } => {
+                sql::validate_read(&sql)?;
+                if self.reader.is_none() {
+                    let reader = crate::assistant::query_only(self.db, self.settings).await?;
+                    self.reader = Some(reader);
+                }
+                access = Access::ReadOnly;
+                let reader = self.reader.as_ref().expect("opened above");
+                Query::new(reader, sql, parameters, budget)
+            }
             Operation::Browse(spec) => self.browse_query(ticket, spec).await?,
             Operation::CountFiltered(spec) => self.count_filtered(&spec).await?,
             Operation::Lookup { table, keys } => self.lookup(ticket, &table, keys).await?,
@@ -357,7 +408,7 @@ impl<'a> Worker<'a> {
             query,
             ExecutionContext {
                 out: self.output,
-                access: self.access,
+                access,
                 depot: &mut self.depot,
                 tail,
             },

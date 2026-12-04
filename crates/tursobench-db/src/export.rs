@@ -109,7 +109,7 @@ pub fn clipboard(
 fn header(scope: &str, columns: &[Column], count: usize) -> Json {
     json!({"record":"header", "format":"tursobench-typed-jsonl", "version":1, "engine":"turso-0.8.3", "scope":scope, "rows_expected":count, "columns":columns.iter().map(|c| json!({"name":c.name,"declared_type":c.declared_type})).collect::<Vec<_>>()})
 }
-fn render(
+pub fn render(
     w: &mut impl Write,
     format: Format,
     scope: &str,
@@ -284,7 +284,7 @@ fn sql_literal(value: &Value) -> Result<String, String> {
         Value::Null => "NULL".into(),
         Value::Integer(n) => n.to_string(),
         Value::Real(n) if n.is_finite() => {
-            tursobench_db::sql::checked_real_literal(*n).map_err(|e| e.to_string())?
+            crate::sql::checked_real_literal(*n).map_err(|e| e.to_string())?
         }
         Value::Real(_) => {
             return Err("Non-finite reals require typed JSON/JSONL, not SQL export".into());
