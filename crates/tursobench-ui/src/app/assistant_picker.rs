@@ -472,10 +472,15 @@ impl App {
             let color = ui.visuals().text_color();
             icons::paint(ui.painter(), rect, Icon::Assistant, color);
         }
-        self.assistant_model_menu(ui, ui.available_width() - 20.0);
-        let (state, intent, _) = self.agent_state(provider);
-        status_dot(ui, intent, &format!("{} · {state}", provider.vendor().name));
-        ui.add_space(6.0);
+        // In a narrow header the picker gives up its status dot (the rail
+        // shows it too) before it would draw over the header's controls.
+        let narrow = ui.available_width() < 124.0;
+        self.assistant_model_menu(ui, ui.available_width() - if narrow { 0.0 } else { 20.0 });
+        if !narrow {
+            let (state, intent, _) = self.agent_state(provider);
+            status_dot(ui, intent, &format!("{} · {state}", provider.vendor().name));
+            ui.add_space(6.0);
+        }
     }
 
     /// Open the picker on the chat's agent, as it was first shown.
@@ -502,7 +507,10 @@ impl App {
             .size()
             .x
             + chrome;
-        let width = full.min(max_width).max(72.0);
+        // The badge and chevron alone when even 72 points do not fit.
+        let width = full
+            .min(max_width)
+            .max(if max_width < 72.0 { chrome } else { 72.0 });
         let height = ui.spacing().interact_size.y.max(24.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
         let response = ui.interact(rect, menu_id().with("button"), egui::Sense::click());

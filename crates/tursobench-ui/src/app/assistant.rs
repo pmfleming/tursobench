@@ -19,7 +19,10 @@ use tursobench_assistant::{
     relay::{self, Endpoint},
 };
 
+mod history;
 mod transcript;
+#[cfg(test)]
+pub(super) use history::{OPEN_RECORDED, SENSITIVE};
 
 const MAX_ENTRIES: usize = 400;
 
@@ -72,6 +75,8 @@ pub(super) struct Conversation {
     focus: bool,
     /// Told to the agent with the next prompt after the user changes sharing.
     note: Option<String>,
+    /// The command-line history, shown in place of the conversation.
+    pub(super) history: history::History,
     /// Tests start a scripted agent in place of `claude`.
     #[cfg(test)]
     pub(super) program: Option<std::path::PathBuf>,
@@ -81,6 +86,7 @@ impl Conversation {
     pub(super) fn attach(&mut self, database: &str, handle: tursobench_db::assistant::Handle) {
         if self.database != database {
             self.reset();
+            self.history = Default::default();
             self.database = database.into();
         }
         *self.session.lock().unwrap() = Some(handle);
@@ -543,6 +549,10 @@ impl App {
             );
             return;
         };
+        if self.database.assistant.history.open {
+            self.assistant_history(ui);
+            return;
+        }
         egui::Panel::bottom("assistant-input")
             .resizable(false)
             .show(ui, |ui| self.assistant_input(ui));
@@ -606,9 +616,14 @@ impl App {
                 }
                 self.header_window_controls(ui, tile);
                 ui.separator();
-                self.header_sharing(ui);
-                self.header_copy(ui);
-                self.header_new_conversation(ui);
+                // Sharing, copying and starting afresh act on the conversation,
+                // not on the history shown in its place.
+                if !self.database.assistant.history.open {
+                    self.header_sharing(ui);
+                    self.header_copy(ui);
+                    self.header_new_conversation(ui);
+                }
+                self.header_history(ui);
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     self.assistant_agent_picker(ui);
                 });
@@ -685,6 +700,26 @@ impl App {
             && let Some(reply) = reply
         {
             ui.ctx().copy_text(reply);
+        }
+    }
+
+    /// Shows what the command-line tool did to this database, in place of the chat.
+    fn header_history(&mut self, ui: &mut egui::Ui) {
+        let open = self.database.assistant.history.open;
+        let name = if open {
+            "Back to the conversation"
+        } else {
+            "Command-line history"
+        };
+        if ui
+            .add_enabled_ui(self.assistant_database().is_some(), |ui| {
+                icons::control(ui, Icon::History, name, "", open, false)
+            })
+            .inner
+            .on_hover_text("What tursobench-cli did to this database, by session")
+            .clicked()
+        {
+            self.database.assistant.history.open = !open;
         }
     }
 

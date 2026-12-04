@@ -1,3 +1,4 @@
+mod activity;
 mod app;
 mod appearance;
 mod assistant_tools;

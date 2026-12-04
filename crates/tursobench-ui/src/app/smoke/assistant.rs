@@ -20,6 +20,8 @@ const SCENES: &[&str] = &[
     "assistant-model-picker.png",
     "tiles-moved.png",
     "tiles-folded.png",
+    "assistant-history.png",
+    "assistant-history-session.png",
 ];
 
 impl App {
@@ -124,6 +126,17 @@ impl App {
                 // Any column folds to a line; here the one holding Record.
                 self.toggle_column(1);
             }
+            11 => {
+                egui::Popup::close_all(ctx);
+                self.reset_layout();
+                self.seed_history();
+                self.database.assistant.history.open = true;
+                self.database.assistant.history.session = None;
+            }
+            12 => {
+                let newest = self.history_sessions().first().map(|s| s.id);
+                self.database.assistant.history.session = newest;
+            }
             _ => {
                 if self.assistant_expanded() {
                     self.toggle_assistant_expanded();
@@ -141,6 +154,84 @@ impl App {
                 self.open_model_menu(ctx);
             }
         }
+    }
+
+    /// The capture script ran the real CLI on the sample (a sensitive
+    /// database, so those rows keep no SQL); this adds a session recorded
+    /// after marking it not sensitive, so its SQL shows.
+    fn seed_history(&mut self) {
+        use tursobench_db::activity::{Caller, NewAction, Outcome, State, Store, process_start};
+        let (Some(database), Ok(store)) = (self.history_key(), Store::open_default()) else {
+            return;
+        };
+        let _ = store.set_sensitive(&database, false);
+        let pid = std::process::id();
+        let caller = Caller {
+            key: "capture:codex".into(),
+            label: "codex".into(),
+            pid,
+            start: process_start(pid).unwrap_or(0),
+            sid: None,
+            tty: None,
+        };
+        let record = |command,
+                      sql: Option<&str>,
+                      parameters: Option<&str>,
+                      arguments: &str,
+                      state,
+                      outcome: Outcome| {
+            let action = NewAction {
+                database: &database,
+                command,
+                sql,
+                parameters,
+                arguments: Some(arguments),
+                ..Default::default()
+            };
+            if let Ok(id) = store.begin(&action, &caller, false) {
+                let _ = store.finish(id, state, &outcome);
+            }
+        };
+        let rows = |rows, ms| Outcome {
+            rows: Some(rows),
+            elapsed_ms: Some(ms),
+            delivery: Some("complete".into()),
+            ..Default::default()
+        };
+        record(
+            "tables",
+            None,
+            None,
+            r#"{"kind":["table"]}"#,
+            State::Done,
+            rows(3, 1),
+        );
+        record(
+            "describe",
+            None,
+            None,
+            r#"{"name":["items"]}"#,
+            State::Done,
+            Outcome::default(),
+        );
+        record(
+            "query",
+            Some(
+                "SELECT status, count(*) AS n\nFROM items WHERE project_id = ?\nGROUP BY status ORDER BY n DESC",
+            ),
+            Some(r#"[{"type":"Integer","value":1}]"#),
+            "{}",
+            State::Done,
+            rows(4, 2),
+        );
+        record(
+            "query",
+            Some("UPDATE items SET status = 'pending' WHERE status = 'blocked'"),
+            None,
+            "{}",
+            State::Failed,
+            Outcome { error_kind: Some("read_only".into()), error: Some("This statement can change the database; it needs an approved write. `query` only reads.".into()), ..Default::default() },
+        );
     }
 
     fn seed_assistant_conversation(&mut self) {

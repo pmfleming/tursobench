@@ -24,15 +24,24 @@ with sqlite3.connect(sys.argv[1]) as db:
         for i in range(1000)
     ))
 PY
-cargo build --locked -p tursobench-ui
+cargo build --locked -p tursobench-ui -p tursobench-cli
 export XDG_CONFIG_HOME="$work/config"
+# The history scenes show what the real CLI recorded for the sample.
+export XDG_STATE_HOME="$work/state"
+cli=${TURSOBENCH_CLI:-target/debug/tursobench-cli}
+export TURSOBENCH_SESSION=claude
+"$cli" tables "$work/sample.db" --format json > /dev/null
+"$cli" describe "$work/sample.db" items --format json > /dev/null
+"$cli" query "$work/sample.db" 'SELECT count(*) FROM items' --format json > /dev/null
+"$cli" query "$work/sample.db" 'DELETE FROM items' --format json > /dev/null || true
+unset TURSOBENCH_SESSION
 export TURSOBENCH_CAPTURE_DIR="$output"
 export TURSOBENCH_ASSISTANT_CAPTURE=1
 binary=${TURSOBENCH_BINARY:-target/debug/tursobench}
 python3 scripts/wayland-run.py --width 1440 --height 840 -- timeout 90 "$binary" --smoke-test "$work/sample.db"
 for name in assistant-consent assistant-conversation assistant-without-sidebar \
     assistant-light panels-hidden assistant-settings assistant-model-picker \
-    tiles-moved tiles-folded; do
+    tiles-moved tiles-folded assistant-history assistant-history-session; do
   test -s "$output/$name.png" || { echo "missing $name.png" >&2; exit 1; }
 done
 echo "Assistant captures written to $output"

@@ -74,6 +74,8 @@ pub struct App {
     parked: std::collections::BTreeMap<u64, DatabaseWorkspace>,
     next_workspace: u64,
     recovery_store: crate::recovery::Store,
+    /// What the command-line tool recorded, and the approvals it waits for.
+    activity: crate::activity::Activity,
     polling_background: bool,
     sidebar_search: database_navigation::Search,
     smoke: Option<smoke::Smoke>,
@@ -123,6 +125,7 @@ impl App {
         };
         let smoke = args.get(1).is_some_and(|a| a == "--smoke-test");
         let recovery_wake = ctx.clone();
+        let activity_wake = ctx.clone();
         let mut app = Self {
             // Tests and smoke runs never ask the user's own agent CLIs anything.
             accounts: assistant_accounts::State {
@@ -137,6 +140,7 @@ impl App {
             parked: Default::default(),
             next_workspace: 2,
             recovery_store: crate::recovery::Store::start(move || recovery_wake.request_repaint()),
+            activity: crate::activity::Activity::start(move || activity_wake.request_repaint()),
             polling_background: false,
             sidebar_search: database_navigation::Search {
                 focus: true,
