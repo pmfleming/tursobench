@@ -183,6 +183,17 @@ They count against the session's 16 MiB queue budget. A call waits at most
 60 seconds, then interrupts its read and reports a timeout. Calls fail once the
 session is closing.
 
+## Command-line history and approvals
+
+The chat panel also shows what `tursobench-cli` did to the open database:
+its header's History control replaces the conversation with the recorded
+command-line sessions, and cards above the conversation hold the writes
+waiting for approval. Both come from the activity store described in the
+[command-line contract](cli.md). None of it is sent to the chat's agent; its
+tools are unchanged and it cannot approve a write. Only a person's click on a
+card does. While the history is shown, the header hides sharing, copy and
+new conversation, which act on the conversation.
+
 ## Relay and process lifecycle
 
 The agent starts `tursobench --mcp-relay <socket>` as its MCP server. The relay

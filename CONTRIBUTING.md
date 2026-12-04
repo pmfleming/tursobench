@@ -39,6 +39,7 @@ cargo build --workspace --locked
 bash scripts/desktop-smoke.sh
 bash scripts/discovery-smoke.sh
 bash scripts/local-project-smoke.sh
+bash scripts/cli-smoke.sh
 ```
 
 The smoke tests need Python, Weston with its headless backend/GL renderer,

@@ -48,7 +48,17 @@ security reporting process; mention the TursoBench impact in a private report he
   agents keep their vendor's tools and settings; see the
   [assistant contract](contracts/assistant.md).
 - SQL history stores literals. Remove sensitive history and sanitize exports,
-  screenshots and bug reports. Query parameters are not persisted.
+  screenshots and bug reports. Query parameter values are kept only for a
+  database the user marks not sensitive.
+- `tursobench-cli` records every command that names a database in a local
+  activity store; by default (sensitive) without SQL, parameters or
+  arguments. Its writes run only once a person approves them in the app or
+  at a terminal; an agent's shell, which has no controlling terminal, cannot
+  approve. This stops an agent approving its own writes through the tool. It
+  is not a boundary against a program, running as the same user, that writes
+  the activity store or the database file directly. The app's control socket
+  is private to the user and refuses writes without an approval. See the
+  [command-line contract](contracts/cli.md).
 
 See the [guide](docs/guide.md#important-limits) and
 [release status](docs/release.md) for compatibility limits and unresolved gates.

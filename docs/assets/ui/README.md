@@ -121,6 +121,10 @@ the machine.
 | [Tiles moved](assistant/tiles-moved.png) | Structure dragged under Relationships and SQL into a new fourth column; the status bar's picture of the columns shows the arrangement. |
 | [Column folded](assistant/tiles-folded.png) | The same with Record's column folded to a line. |
 | [Model picker](assistant/assistant-model-picker.png) | The picker open: favourites and agents on the rail with status dots, searchable models with Ctrl 1–9 and a starred favourite, and the reasoning levels for the chosen model. |
+| [Command-line history](assistant/assistant-history.png) | The History control on: `tursobench-cli` sessions on the sample, newest first. The `claude` one was recorded by the real CLI on a sensitive database. |
+| [Session](assistant/assistant-history-session.png) | One session's commands as tool rows; SQL rows open their statement and parameters in the editor, the rest show their arguments. |
+| [Approval](assistant/assistant-approval.png) | A write the CLI asked for, waiting above the conversation: who asked, the statement, Approve, Reject, and Reopen read/write for a read-only database. |
+| [Keep none](assistant/assistant-sensitive.png) | Making a database sensitive again: how many stored statements and parameter sets it removes, before anything is removed. |
 
 Reproduce with:
 

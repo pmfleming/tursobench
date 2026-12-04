@@ -231,8 +231,10 @@ Named keys retain their `:`, `$` or `@` prefix; do not mix named and positional 
 The insert form offers Default/Omit, NULL and typed Value per column. Optional
 insert JSON uses one entry per column: JSON `null` omits that column (DEFAULT);
 `{"type":"Null"}` explicitly inserts SQL NULL. Drafts never write until COMMIT.
-Query parameters are not persisted. History **does** store SQL literals: clear
-history if they contain sensitive information.
+History stores SQL literals: clear history if they contain sensitive
+information. Parameter values are kept only for a database whose Records are
+set to keep SQL and parameters (see [Assistant](#assistant)); loading such an
+entry restores them.
 
 ### Reading values in the Record tile
 
@@ -432,6 +434,57 @@ agent is used and every fifth session after.
 
 See the [assistant contract](../contracts/assistant.md) for what is sent, the
 read-only guards and process lifecycle.
+
+### Command line
+
+`tursobench-cli` is a second program in the same package. It reads Turso
+databases from a terminal or an agent, with the same guards as the app;
+`tursobench-cli help` lists the commands and `help --json` describes every
+command, argument, default and exit code for an agent. Output is a table on a
+terminal and JSON otherwise (`--format` chooses CSV, TSV, typed JSONL, INSERTs
+or JSON lines).
+
+```sh
+tursobench-cli tables app.db
+tursobench-cli rows app.db items --where status=open --sort -priority --rows 50
+tursobench-cli refs app.db projects --key id=3
+tursobench-cli value app.db pets --key id=1 --column photo --save photo.png
+tursobench-cli edit app.db items --key id=42 --set status=done
+```
+
+When TursoBench has the database open, the command runs on the app's own
+session, so the app need not let go of the file.
+
+Every command that names a database is recorded before it runs. The
+History control (clock) in the chat header shows those commands in place of
+the conversation: sessions newest first, named by the program that ran them,
+then each session's commands as rows like a live conversation's tool calls.
+A row's SQL icon opens its SQL, with its parameter values, in a new editor
+tile without running it.
+
+![Command-line sessions in the chat, newest first.](assets/ui/assistant/assistant-history.png)
+
+![One session's commands: the SQL ones open in the editor, the others show their arguments.](assets/ui/assistant/assistant-history-session.png)
+
+Writes (`query --write`, `script --write`, `edit`, `import`, `migrate`,
+`checkpoint`, `backup`) wait for you. A card above the chat shows who asks
+and exactly what would run; **Approve** runs it once, **Reject** stops it. If
+the database is open read-only, **Reopen read/write** opens the usual access
+dialog, and the approved write runs after it reopens. You can also approve at
+a terminal with `tursobench-cli approvals approve <id>`, typing the request's
+number; the terminal that asked cannot approve its own request.
+
+Each database is **sensitive** until you say otherwise: its command-line
+records keep what ran and how it ended, but no SQL, parameters or arguments,
+and its query history keeps no parameter values. Under **Records** in the
+database's Agent panel, **Keep SQL and parameters** keeps them from then on.
+Going back to **Keep no SQL or parameters** says how many stored statements
+and parameter sets it will remove, and asks first; this cannot be undone.
+
+![Before removing what a database kept, the app says how much and asks.](assets/ui/assistant/assistant-sensitive.png)
+
+See the [command-line contract](../contracts/cli.md) for the reference,
+approvals, recording and limits.
 
 ## Preferences storage
 

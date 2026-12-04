@@ -32,8 +32,9 @@ Read/write opt-in is not persisted. Admission is checked using live locks rather
 than a saved exclusive-use acknowledgement. History
 and saved queries are capped at 100 entries and 512 KiB each, with a 64 KiB SQL
 maximum. SQL literals and database paths are persisted and may be sensitive.
-Parameter values, query results, editor buffers, staged edits and transactions
-are not persisted. Settings, discovery state, inspector visibility, workspace and
+Parameter values are kept with a history entry only for a database marked not
+sensitive (see [the activity store](#command-line-activity)); query results,
+editor buffers, staged edits and transactions are not persisted. Settings, discovery state, inspector visibility, workspace and
 diagram layouts share the same snapshot. Loading saved SQL clears its bindings.
 
 The `discovery` preference stores the startup toggle, added search folders,
@@ -49,6 +50,35 @@ modification times and directory timestamps are never proof of validity. Use
 rediscover it. Excluded folders disappear from the chooser and cached candidates.
 Successful opens are recorded only after the engine reports Opened, never on
 selection or failed open. See [database discovery](database-discovery.md).
+
+## Command-line activity
+
+`$XDG_STATE_HOME/tursobench/activity.db` (or `~/.local/state/…`) is a second
+app-owned Turso store, shared by the app and `tursobench-cli` through
+multiprocess WAL; its folder is 0700 and the file 0600. Opening it takes an
+exclusive lock on `activity.db.lock` for the moment the engine sets up, so two
+first opens cannot meet a half-written coordination file. The app never
+creates it just by starting. Schema version 1 holds:
+
+- `databases(path, sensitive, changed_ms)`: a database without a row is
+  sensitive.
+- `sessions` and `actions`: each command, who ran it (by `/proc` name), when,
+  its state (`running`, `pending`, `done`, `failed`, `rejected`, `expired`;
+  `interrupted` is derived from a recorded PID and start time) and outcome
+  (rows, rows changed, delivery, elapsed time, error kind). For a database
+  that is not sensitive also its SQL, parameter values (tagged JSON, as the
+  editor's parameters), arguments and error text, each at most 64 KiB and
+  otherwise not kept. The newest 200 sessions per database are kept.
+- `approvals`: each write's request (shown to the approver), the SHA-256 it
+  binds to, the asker's process and terminal session, expiry, state and who
+  decided. A sensitive database's request text is removed once decided or
+  expired.
+- `settings`: the terminal-approval PIN verifier (`salt:hash`).
+- `revision`: a counter every change moves on, which the app polls each second.
+
+Marking a database sensitive removes its stored SQL, parameters, arguments
+and error text in the same transaction. See the
+[command-line contract](../contracts/cli.md).
 
 ## Workspace layouts
 

@@ -55,6 +55,16 @@ Run a selection, a statement or a whole script; transactions start and commit on
 A chat with the agent of your choice: one picker sets the agent, model and reasoning level. (The screenshot is a seeded conversation.)
 It reads the schema and, if the database shares results, runs bounded read-only queries; anything else it can only propose.
 
+## Command line
+
+![Chat tile with a waiting edit from the command line, its statement and Approve, Reject and Reopen read/write](docs/assets/ui/assistant/assistant-approval.png)
+
+`tursobench-cli` gives a terminal or an agent the same reads without the window: tables, rows with filters and paging, single rows and what refers to them, values however large, plans, profiles, exports and schema diffs.
+Every command that names a database is recorded first, and the chat's History control shows them by session, with their SQL one click from an editor tile (not for databases kept sensitive, the default).
+When TursoBench has the database open, the command runs on the app's own session.
+Writes wait for you: approve them on the card in the chat or at a terminal; an agent cannot approve its own.
+`tursobench-cli help --json` describes every command for an agent.
+
 ## Run
 
 TursoBench is a Linux/Wayland preview, built with Rust 1.95. With Nix, the pinned shell brings everything it needs:
@@ -65,6 +75,6 @@ nix develop -c cargo run --locked -p tursobench-ui -- /path/to/database.db
 
 Without Nix, the same `cargo run` works with your own toolchain. Leave out the path to open a database from the sidebar instead; databases open read-only unless you ask for more.
 
-[Guide](docs/guide.md) · [Compatibility](contracts/engine-compatibility.md) ·
+[Guide](docs/guide.md) · [Compatibility](contracts/engine-compatibility.md) · [Command line](contracts/cli.md) ·
 [Assistant](contracts/assistant.md) · [Captures](docs/assets/ui/README.md#readme-overview) ·
 [Contributing](CONTRIBUTING.md) · [MIT](LICENSE)

@@ -17,6 +17,7 @@ jobs:
       - run: bash scripts/desktop-smoke.sh
       - run: bash scripts/discovery-smoke.sh
       - run: bash scripts/local-project-smoke.sh
+      - run: bash scripts/cli-smoke.sh
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
