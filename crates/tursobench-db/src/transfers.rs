@@ -272,8 +272,7 @@ async fn verify_integrity(
     let path = path
         .to_str()
         .ok_or_else(|| Failure::input("Non-UTF8 backup path"))?;
-    let db = turso::Builder::new_local(path)
-        .experimental_index_method(true)
+    let db = crate::connection::capable(path)
         .read_only(true)
         .build()
         .await

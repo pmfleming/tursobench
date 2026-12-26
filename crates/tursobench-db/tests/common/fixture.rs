@@ -12,6 +12,7 @@ pub fn create(path: &Path, statements: &[&str]) {
     run(async {
         let db = turso::Builder::new_local(path.to_str().unwrap())
             .experimental_index_method(true)
+            .experimental_custom_types(true)
             .build()
             .await
             .unwrap();

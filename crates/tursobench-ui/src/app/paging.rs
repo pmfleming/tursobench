@@ -57,20 +57,11 @@ impl Pages {
         }
     }
 }
-/// Whether a table can be read by keyset from a boundary row: it has a
-/// non-NULL key of at most eight columns.
-fn seekable(table: &Table) -> bool {
-    let keys = table.keys();
-    table.is_table
-        && !keys.is_empty()
-        && keys.len() <= 8
-        && keys.iter().all(|i| table.columns[*i].not_null)
-}
 /// Where a keyed table's next page continues from `row`: its order columns'
 /// values, other columns NULL and never cloned. None when the table cannot
 /// seek or an order value is deferred, and paging falls back to offsets.
 fn seek_cursor(spec: &Browse, table: Option<&Table>, row: &[Value]) -> Option<Vec<Value>> {
-    let table = table.filter(|t| seekable(t))?;
+    let table = table.filter(|t| spec.seekable(t))?;
     let mut cursor = vec![Value::Null; row.len()];
     for (i, _) in spec.order(table) {
         match row.get(i)? {
@@ -598,6 +589,7 @@ mod tests {
             primary_key,
             hidden: 0,
             default_sql: None,
+            kind: Default::default(),
         };
         let table = Table {
             name: "t".into(),

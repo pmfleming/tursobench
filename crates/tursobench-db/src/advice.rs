@@ -1,6 +1,6 @@
 //! Conservative index drafts for a deliberately narrow, validated query shape.
 use crate::sql::{self, TokenStyle};
-use tursobench_core::{Inspection, quote_identifier};
+use tursobench_core::{ColumnKind, Inspection, quote_identifier};
 
 fn unquote(s: &str) -> String {
     s.strip_prefix('"')
@@ -89,7 +89,7 @@ pub fn index_draft(sql: &str, info: &Inspection) -> Option<String> {
         info.table
             .columns
             .iter()
-            .any(|c| c.name == *name && c.hidden == 0)
+            .any(|c| c.name == *name && c.hidden == 0 && c.kind == ColumnKind::Plain)
     };
     if !info.table.binary_collations || !columns.iter().all(visible) || covered(info, &columns) {
         return None;
@@ -124,6 +124,7 @@ mod tests {
                     primary_key: 0,
                     hidden: 0,
                     default_sql: None,
+                    kind: Default::default(),
                 }],
                 is_table: true,
                 has_rowid: true,

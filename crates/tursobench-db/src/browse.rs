@@ -1,7 +1,8 @@
 use crate::connection::{failure, from_engine};
 use turso::Connection;
 use tursobench_core::{
-    Browse, Failure, Filter, FilterExpr, FilterOp, Table, TableColumn, Value, quote_identifier,
+    Browse, ColumnKind, Failure, Filter, FilterExpr, FilterOp, Table, TableColumn, Value,
+    quote_identifier,
 };
 
 /// Facts parsed from bounded CREATE text; missing or oversized DDL gives defaults.
@@ -11,6 +12,7 @@ struct Declaration {
     rowid_key: Option<String>,
     has_rowid: bool,
     binary_collations: bool,
+    strict: bool,
 }
 impl Declaration {
     fn parse(ddl: &str) -> Self {
@@ -24,6 +26,7 @@ impl Declaration {
             rowid_key: facts.rowid_key,
             has_rowid: facts.has_rowid,
             binary_collations: !collates,
+            strict: facts.strict,
         }
     }
     /// One `PRAGMA table_xinfo` row, preferring the declared type spelling.
@@ -57,6 +60,7 @@ impl Declaration {
             },
             primary_key: integer(5)?,
             hidden: integer(6)?,
+            kind: ColumnKind::Plain,
             name,
         })
     }
@@ -107,6 +111,10 @@ pub(crate) async fn describe(c: &Connection, name: &str) -> Result<Table, Failur
         if columns.len() > 512 {
             return Err(Failure::input("Table exceeds 512-column budget"));
         }
+    }
+    drop(r);
+    if declaration.strict {
+        crate::types::classify(c, &mut columns).await?;
     }
     Ok(Table {
         name: name.into(),
@@ -192,6 +200,14 @@ impl Predicates<'_> {
                 if values.is_empty() {
                     return Err(Failure::input("IN requires at least one value"));
                 }
+                if self.table.columns[*column].kind != ColumnKind::Plain {
+                    // The engine's IN compares a custom type's stored form.
+                    let equal = values
+                        .iter()
+                        .map(|v| Ok(format!("{col} = {}", self.bind(v)?)))
+                        .collect::<Result<Vec<_>, Failure>>()?;
+                    return Ok(format!("({})", equal.join(" OR ")));
+                }
                 let params = values
                     .iter()
                     .map(|v| self.bind(v))
@@ -231,13 +247,6 @@ impl Predicates<'_> {
         let p = self.bind(&Value::Text(format!("%{pattern}%")))?;
         Ok(format!("{col} LIKE {p} ESCAPE '\\'"))
     }
-}
-pub(crate) fn supports_seek(table: &Table) -> bool {
-    let keys = table.keys();
-    table.is_table
-        && !keys.is_empty()
-        && keys.len() <= 8
-        && keys.iter().all(|i| table.columns[*i].not_null)
 }
 fn order_columns(table: &Table, spec: &Browse) -> Result<Vec<(usize, bool)>, Failure> {
     let sorts = spec.options.sorts.iter().map(|(col, _)| *col);
@@ -323,6 +332,15 @@ fn rowid_alias(table: &Table) -> Option<&'static str> {
         .flatten()
 }
 impl Predicates<'_> {
+    /// Column `i` as an ORDER BY term. The engine refuses to order a type that
+    /// declares no `<`; a collation orders it by the value shown instead.
+    fn sorted(&self, i: usize) -> Result<String, Failure> {
+        let column = self.column(i)?;
+        Ok(match self.table.columns[i].kind {
+            ColumnKind::Unordered | ColumnKind::Composite => format!("{column} COLLATE BINARY"),
+            ColumnKind::Plain | ColumnKind::Ordered | ColumnKind::Computed => column,
+        })
+    }
     /// Rows strictly after `cursor` in `order`: one branch per order prefix.
     fn seek(
         &mut self,
@@ -404,9 +422,9 @@ fn browse_sql(
     let order = order_columns(table, &spec)?;
     let reverse = spec.options.reverse;
     if let Some(cursor) = &spec.options.cursor {
-        if !supports_seek(table) || cursor.len() != table.columns.len() {
+        if !spec.seekable(table) || cursor.len() != table.columns.len() {
             return Err(Failure::input(
-                "Cursor requires a proven non-null primary key",
+                "Cursor requires a proven non-null primary key and columns that sort as they compare",
             ));
         }
         predicates.push(builder.seek(&order, cursor, reverse)?);
@@ -416,12 +434,12 @@ fn browse_sql(
         .map(|&(i, desc)| {
             Ok(format!(
                 "{} {}",
-                builder.column(i)?,
+                builder.sorted(i)?,
                 direction(desc != reverse)
             ))
         })
         .collect::<Result<Vec<_>, Failure>>()?;
-    if !supports_seek(table) {
+    if !spec.seekable(table) {
         terms.extend(builder.tiebreak(&order, spec.descending != reverse)?);
     }
     let names = (0..table.columns.len())

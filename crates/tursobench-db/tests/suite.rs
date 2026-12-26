@@ -3,6 +3,8 @@ mod assistant;
 mod common;
 #[path = "cases/editing.rs"]
 mod editing;
+#[path = "cases/features.rs"]
+mod features;
 #[path = "cases/local_projects.rs"]
 mod local_projects;
 #[path = "cases/remote.rs"]

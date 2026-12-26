@@ -8,8 +8,10 @@ No tursotui backend code is imported. `turso = "=0.8.3"`, default Cargo features
 OFF, `fts` explicitly ON, and `experimental_index_method(true)` enabled on every
 production database open, including read-only opens. Experimental multiprocess WAL
 is enabled for coordinated source sessions; a protected standalone read-only
-session uses legacy reading under held main/coordination locks. Other experimental
-builder flags remain OFF. Turso is the only engine. See `docs/fts.md` for syntax, the
+session uses legacy reading under held main/coordination locks.
+`experimental_custom_types(true)` is enabled on every open too: without it the
+engine shows the encoded form of a custom type and accepts values its schema
+forbids. Other experimental builder flags remain OFF. Turso is the only engine. See `docs/fts.md` for syntax, the
 scoped compression dependency patch, and local-project validation.
 
 Observed on Linux x86_64, Rust 1.95.0:
@@ -74,13 +76,29 @@ Observed on Linux x86_64, Rust 1.95.0:
 - Generated edit transactions use a separate clean connection. Any error triggers
   explicit rollback; failed rollback is reported as unknown, never success.
 
+## Custom column types
+
+Built-in and user-defined types are read decoded and written through their encoder,
+in the editor, browse, imports, staged edits and backup verification. Three engine
+behaviours are worked around in generated SQL, and still apply to SQL you write:
+
+- `numeric` sorts by its own function but an index seek follows its stored form, so
+  a table ordered by one pages by offset, never by seek.
+- A type with no `<` operator (`json`, `jsonb`, domains) is refused by ORDER BY;
+  the browser sorts it by the value shown.
+- `column IN (...)` compares the stored form and finds nothing; typed IN filters
+  are sent as equality tests.
+
+Arrays, structs and unions are shown as text the engine does not accept back, so
+their tables can be read but not edited.
+
 ## Unpassed release gates
 
 Physical engine I/O commit/rollback failure, process OOM, extended multiprocess
 soak workloads, old tursotui-engine fixtures, full file-format coverage, and
 cross-platform behavior are **not validated**. No old engine compatibility claim.
-Generated columns, WITHOUT ROWID, custom types, sync, encryption and experimental
-features other than index methods and multiprocess WAL are disabled. Only native FTS index methods
+Generated columns, WITHOUT ROWID, sync, encryption and experimental features other
+than index methods, custom types and multiprocess WAL are disabled. Only native FTS index methods
 have been qualified here; enabling the flag is not a blanket compatibility claim
 for every possible index method. Existing live application stores were not used. This implementation is a Linux preview,
 not a production-safety certification. New evidence must update this document.

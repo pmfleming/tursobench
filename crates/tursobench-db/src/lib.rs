@@ -23,6 +23,7 @@ pub mod remote;
 pub mod schema_compare;
 pub mod sql;
 mod transfers;
+mod types;
 mod values;
 mod worker;
 use std::{

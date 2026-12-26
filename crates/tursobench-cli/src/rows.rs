@@ -173,14 +173,6 @@ fn table_event(other: &[EventKind]) -> Option<&Table> {
     })
 }
 
-/// Whether the engine can seek past a row of `table` rather than count an offset.
-fn seekable(table: &Table) -> bool {
-    let keys = table.keys();
-    table.is_table
-        && !keys.is_empty()
-        && keys.len() <= 8
-        && keys.iter().all(|&i| table.columns[i].not_null)
-}
 /// What a page token must match: the same table, filters and order.
 fn signature(invocation: &Invocation) -> Json {
     json!([
@@ -245,6 +237,7 @@ pub(crate) fn rows(invocation: &Invocation, target: &dyn Target, report: Report)
     spec.options.page_rows = page;
     spec.options.page_bytes = 4 * 1024 * 1024;
     let order = spec.order(&table);
+    let seekable = spec.seekable(&table);
     let mut out = streamed(target.call(Operation::Browse(spec))?)?;
     let shown = table_event(&out.other).cloned().unwrap_or(table);
     let more = out.completion.as_ref().and_then(|c| c.page_has_more) == Some(true);
@@ -252,7 +245,7 @@ pub(crate) fn rows(invocation: &Invocation, target: &dyn Target, report: Report)
         let last = out.rows.last();
         let cursor = last
             .filter(|row| {
-                seekable(&shown)
+                seekable
                     && order
                         .iter()
                         .all(|&(i, _)| !matches!(row.get(i), Some(Value::Deferred(_)) | None))
@@ -537,6 +530,7 @@ mod tests {
             primary_key: 0,
             hidden: 0,
             default_sql: None,
+            kind: Default::default(),
         };
         Table {
             name: "t".into(),

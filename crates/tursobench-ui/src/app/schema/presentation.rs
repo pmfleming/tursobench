@@ -723,6 +723,7 @@ mod tests {
                         primary_key: if i < 2 { i + 1 } else { 0 },
                         hidden: if i == 3 { 2 } else { 0 },
                         default_sql: (i == 3).then(|| "7".into()),
+                        kind: Default::default(),
                     })
                     .collect(),
             },

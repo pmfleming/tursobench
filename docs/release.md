@@ -92,10 +92,10 @@ not certify general latency or total process-memory limits.
   Paging is not a snapshot. Deferred values expire at explicit quotas. Viewer
   search covers its current chunk. Imports are limited to documented record and
   decoded-row sizes. Generated editing excludes views/keyless tables, WITHOUT
-  ROWID and hidden/generated columns. Other database engines are out of scope.
+  ROWID, hidden/generated columns and array, struct or union columns. Other database engines are out of scope.
 - No old tursotui-engine fixture or broad file-format compatibility claim. No
-  live external application stores were used. Custom types, sync/encryption and
-  other experimental engine features remain disabled/unqualified.
+  live external application stores were used. Sync/encryption and other
+  experimental engine features remain disabled/unqualified.
 - Fresh `cargo audit` (2026-11-04) exits successfully with **four upstream
   warnings**, none suppressed: `lru` RUSTSEC-2026-0253 and the unmaintained
   `zvariant`, `zbus_names`, `zvariant_derive` notices RUSTSEC-2026-0370/0371/0372.

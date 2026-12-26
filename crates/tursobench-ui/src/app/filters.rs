@@ -673,6 +673,7 @@ mod tests {
                     declared_type: ty.into(),
                     not_null: false,
                     default_sql: None,
+                    kind: Default::default(),
                     primary_key: 0,
                     hidden: 0,
                 })

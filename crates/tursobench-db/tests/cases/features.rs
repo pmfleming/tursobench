@@ -1,0 +1,222 @@
+//! Databases that use engine features beyond SQLite's: they must open, show
+//! what the engine shows, and never store a value its schema forbids.
+use crate::common::{self, Client};
+use tursobench_core::{
+    Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Edit, Filter, FilterExpr, FilterOp,
+    ImportFormat, ImportSpec, InputKind, Value,
+};
+use tursobench_db::Operation;
+
+const UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const OTHER: &str = "650e8400-e29b-41d4-a716-446655440000";
+
+fn text(value: &str) -> Value {
+    Value::Text(value.into())
+}
+fn intact(h: &mut Client) {
+    let rows = h.sql("PRAGMA integrity_check").rows;
+    assert_eq!(rows, vec![vec![text("ok")]]);
+}
+
+#[test]
+fn custom_types_show_decoded_values_and_refuse_invalid_ones() {
+    let (dir, path) = common::database(
+        "types.db",
+        &[
+            "CREATE TABLE typed(id INTEGER PRIMARY KEY, u uuid, n numeric(10,2), j jsonb, d date) STRICT",
+            &format!(
+                "INSERT INTO typed VALUES (1, '{UUID}', '12.34', '{{\"a\": 1}}', '2026-01-02')"
+            ),
+        ],
+    );
+    let before = common::Files::record(dir.path());
+    let mut h = Client::open(&path, Access::ReadOnly);
+    let shown = vec![
+        Value::Integer(1),
+        text(UUID),
+        text("12.34"),
+        text("{\"a\":1}"),
+        text("2026-01-02"),
+    ];
+    assert_eq!(h.browse("typed", 0).1.rows, vec![shown]);
+    h.close();
+    assert!(before.unchanged());
+
+    let mut h = Client::open(&path, Access::ReadWrite);
+    for (column, invalid) in [(1, "not-a-uuid"), (2, "x"), (3, "{"), (4, "soon")] {
+        let outcome = h.update_first("typed", vec![(column, text(invalid))]);
+        assert!(matches!(outcome, CommitOutcome::Rejected(_)), "{outcome:?}");
+    }
+    assert!(
+        h.failure("INSERT INTO typed(u) VALUES('not-a-uuid')")
+            .is_some()
+    );
+    let csv = dir.path().join("bad.csv");
+    std::fs::write(&csv, "u\nnot-a-uuid\n").unwrap();
+    let import = h.run(Operation::Import(ImportSpec {
+        source_columns: vec!["u".into()],
+        path: csv,
+        table: "typed".into(),
+        format: ImportFormat::Csv,
+        mapping: vec!["u".into()],
+        kinds: vec![InputKind::Text],
+        null_marker: String::new(),
+        atomic: true,
+    }));
+    assert!(import.transfer.unwrap().error.is_some());
+    assert_eq!(h.count("typed"), 1);
+    let valid = vec![
+        (1, text(OTHER)),
+        (2, text("-0.50")),
+        (3, text("[1]")),
+        (4, Value::Null),
+    ];
+    common::committed(&h.update_first("typed", valid), Some(1));
+    let row = h.browse("typed", 0).1.rows[0].clone();
+    assert_eq!(
+        row[1..],
+        [text(OTHER), text("-0.50"), text("[1]"), Value::Null]
+    );
+    intact(&mut h);
+    let backup = dir.path().join("backup.db");
+    let saved = h.run(Operation::BackupAndClose(backup.clone())).transfer;
+    assert!(saved.unwrap().error.is_none());
+    h.close();
+    assert_eq!(Client::open(&backup, Access::ReadOnly).count("typed"), 1);
+}
+
+/// Every row of `table` once, in pages continued the way the app continues them.
+fn paged(h: &mut Client, table: &str) -> Vec<Value> {
+    let mut spec = common::browse(table);
+    let mut seen = Vec::new();
+    loop {
+        let reply = h.run(Operation::Browse(spec.clone()));
+        reply.assert_succeeded();
+        let Some(last) = reply.result.rows.last().cloned() else {
+            return seen;
+        };
+        seen.extend(reply.result.rows.iter().map(|row| row[1].clone()));
+        spec.offset = seen.len();
+        let seekable = spec.seekable(reply.table.as_ref().unwrap());
+        spec.options.cursor = seekable.then_some(last);
+    }
+}
+#[test]
+fn custom_type_keys_page_sort_and_filter_without_losing_rows() {
+    let scattered = "(x * 7919) % 100003";
+    let cases = [
+        (
+            "uuid",
+            format!("printf('%08x-0000-4000-8000-000000000000', {scattered})"),
+            ColumnKind::Ordered,
+        ),
+        (
+            "numeric(10,2)",
+            format!("printf('%d.25', {scattered} - 50000)"),
+            ColumnKind::Computed,
+        ),
+        (
+            "json",
+            format!("printf('{{\"k\":%d}}', {scattered})"),
+            ColumnKind::Unordered,
+        ),
+        ("negated", "x".into(), ColumnKind::Unordered),
+        ("positive", "x".into(), ColumnKind::Unordered),
+    ];
+    for (declared, value, kind) in cases {
+        let (_dir, path) = common::database(
+            "keys.db",
+            &[
+                "CREATE TYPE negated(value integer) BASE integer ENCODE 0-value DECODE 0-value",
+                "CREATE DOMAIN positive AS integer CHECK (value > 0)",
+                &format!("CREATE TABLE t(k {declared} PRIMARY KEY NOT NULL, n INTEGER) STRICT"),
+                &format!(
+                    "WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x<350) INSERT INTO t SELECT {value}, x FROM c"
+                ),
+            ],
+        );
+        let mut h = Client::open(&path, Access::ReadOnly);
+        let mut seen = paged(&mut h, "t");
+        seen.sort_by_key(|v| match v {
+            Value::Integer(n) => *n,
+            other => panic!("{other:?}"),
+        });
+        assert_eq!(
+            seen,
+            (1..=350).map(Value::Integer).collect::<Vec<_>>(),
+            "{declared}"
+        );
+        let (table, page) = h.browse("t", 0);
+        assert_eq!(table.columns[0].kind, kind, "{declared}");
+        let value = page.rows[3][0].clone();
+        let equal = Filter {
+            column: 0,
+            op: FilterOp::Equal,
+            value: value.clone(),
+        };
+        let within = FilterExpr::In {
+            column: 0,
+            values: vec![value, page.rows[7][0].clone()],
+        };
+        for (predicate, rows) in [(FilterExpr::Compare(equal), 1), (within, 2)] {
+            let reply = h.run(Operation::Browse(Browse {
+                options: BrowseOptions {
+                    predicate: Some(Box::new(predicate)),
+                    ..Default::default()
+                },
+                ..common::browse("t")
+            }));
+            assert_eq!(reply.result.rows.len(), rows, "{declared}");
+        }
+        h.close();
+    }
+}
+
+#[test]
+fn related_rows_follow_custom_type_keys() {
+    let (_dir, path) = common::database(
+        "related.db",
+        &[
+            "CREATE TABLE parent(id uuid PRIMARY KEY, name TEXT) STRICT",
+            "CREATE TABLE child(id INTEGER PRIMARY KEY, parent uuid REFERENCES parent(id)) STRICT",
+            &format!("INSERT INTO parent VALUES ('{UUID}', 'p')"),
+            &format!("INSERT INTO child VALUES (1, '{UUID}')"),
+        ],
+    );
+    let mut h = Client::open(&path, Access::ReadWrite);
+    let keys = vec![("id".into(), text(UUID))];
+    let table = "parent".into();
+    let parent = h.run(Operation::Lookup { table, keys });
+    assert_eq!(parent.result.rows, vec![vec![text(UUID), text("p")]]);
+    let key = h.inspect("child").foreign_keys[0].clone();
+    let mut spec = common::browse("child");
+    spec.options.relation = Some(Box::new((key, vec![text(UUID)])));
+    let children = h.run(Operation::Browse(spec));
+    assert_eq!(
+        children.result.rows,
+        vec![vec![Value::Integer(1), text(UUID)]]
+    );
+    h.close();
+}
+
+#[test]
+fn arrays_and_structs_can_be_read_but_not_edited() {
+    let (_dir, path) = common::database(
+        "composite.db",
+        &[
+            "CREATE TYPE point AS STRUCT(x INTEGER, y INTEGER)",
+            "CREATE TABLE lists(id INTEGER PRIMARY KEY, v integer[], n TEXT) STRICT",
+            "INSERT INTO lists VALUES (1, ARRAY[1,2], 'x')",
+            "CREATE TABLE points(id INTEGER PRIMARY KEY, p point) STRICT",
+        ],
+    );
+    let mut h = Client::open(&path, Access::ReadWrite);
+    let (table, page) = h.browse("lists", 0);
+    assert_eq!(page.rows[0][1], text("{1,2}"));
+    assert!(!table.editable() && !h.browse("points", 0).0.editable());
+    let original = page.rows[0].clone();
+    let changes = vec![(2, text("y"))];
+    let outcome = h.commit(table, vec![Edit::Update { original, changes }]);
+    assert!(matches!(outcome, CommitOutcome::Rejected(_)), "{outcome:?}");
+    h.close();
+}

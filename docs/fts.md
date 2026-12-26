@@ -4,8 +4,8 @@ TursoBench enables `turso = { version = "=0.8.3", default-features = false,
 features = ["fts"] }` and `Builder::experimental_index_method(true)`. Both
 read-only and read/write opens use this configuration. All managed connections,
 including dedicated edit commits, belong to that configured database handle.
-Coordinated source sessions also enable experimental multiprocess WAL; other
-experimental flags remain disabled. Shared native FTS reads and updates have
+Coordinated source sessions also enable experimental multiprocess WAL. The other
+flags in use are listed in the [engine contract](../contracts/engine-compatibility.md). Shared native FTS reads and updates have
 separate-process coverage; see [shared access](shared-access.md).
 
 ## Usage

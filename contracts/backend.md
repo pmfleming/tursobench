@@ -19,8 +19,8 @@ read-only schema preflight and warns that opening may change the file (including
 possible DELETE-to-WAL journal migration). Read-only execution rejects ATTACH and VACUUM, including INTO.
 
 FTS Cargo support and `experimental_index_method(true)` apply to every managed
-open; multiprocess WAL is enabled for coordinated sessions and other experimental
-flags remain off. Native FTS has dedicated coverage;
+open, as does `experimental_custom_types(true)`; multiprocess WAL is enabled for
+coordinated sessions and other experimental flags remain off. Native FTS has dedicated coverage;
 this is not qualification of every possible experimental index method.
 Foreign keys are enabled and verified when connections are configured. Editor SQL
 can change its own connection-local PRAGMAs; generated write lanes reconfigure
@@ -126,7 +126,8 @@ retains a bounded suffix to avoid skipping wide rows. Eviction shares the render
 row stride and preserves the visible start. Drafts pause paging/eviction.
 
 Ordering uses selected columns plus proven PK/rowid ties. Non-null PKs of up to
-8 columns support NULL-aware forward/reverse keyset predicates; other cases use
+8 columns support NULL-aware forward/reverse keyset predicates, unless an ordering
+column has a custom type that does not sort by its stored form; other cases use
 checked i64-range OFFSET without a hidden million-row clamp. Views and ambiguous
 identities retain conservative full-row binary/storage-class ordering. Deferred
 cursor values fall back to OFFSET. No snapshot is promised across page requests;

@@ -324,6 +324,22 @@ pub struct TableColumn {
     pub primary_key: i64,
     pub hidden: i64,
     pub default_sql: Option<String>,
+    pub kind: ColumnKind,
+}
+/// How the engine compares values of a column's declared type.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ColumnKind {
+    /// Stored as shown, and compared by storage class and collation.
+    #[default]
+    Plain,
+    /// A custom type ordered by its stored form, so a seek agrees with a sort.
+    Ordered,
+    /// A custom type ordered by its own function, which a seek does not follow.
+    Computed,
+    /// A custom type the engine refuses to order; it sorts by what is shown.
+    Unordered,
+    /// An array, struct or union, shown as text that cannot be written back.
+    Composite,
 }
 impl TableColumn {
     /// Text bytes this descriptor retains.
@@ -366,6 +382,7 @@ impl Table {
             && !self.engine_managed()
             && self.columns.iter().any(|c| c.primary_key > 0)
             && self.columns.iter().all(|c| c.hidden == 0)
+            && self.columns.iter().all(|c| c.kind != ColumnKind::Composite)
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -439,6 +456,22 @@ impl Browse {
             }
         }
         order
+    }
+    /// Whether a page can continue from a boundary row instead of an offset:
+    /// the table has a non-NULL key of at most eight columns, and every column
+    /// in the order compares the way it sorts.
+    pub fn seekable(&self, table: &Table) -> bool {
+        let keys = table.keys();
+        table.is_table
+            && !keys.is_empty()
+            && keys.len() <= 8
+            && keys.iter().all(|&i| table.columns[i].not_null)
+            && self.order(table).iter().all(|&(i, _)| {
+                table
+                    .columns
+                    .get(i)
+                    .is_some_and(|c| matches!(c.kind, ColumnKind::Plain | ColumnKind::Ordered))
+            })
     }
 }
 

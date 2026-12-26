@@ -84,6 +84,8 @@ unsupported. Shared access is an experimental Linux preview feature.
 - Native Turso FTS and experimental index methods enabled: open existing FTS
   databases, create `USING fts(...)` indexes and query with `fts_match(...)`.
   See [FTS support and validation](fts.md).
+- Turso custom types (`uuid`, `numeric`, `json`, your own `CREATE TYPE`…) shown
+  decoded, and validated on every edit and import.
 - Persistent SQL-editor transactions, explicit commit/rollback, managed close.
 - Local staged inserts/updates/deletes, direct explicit commit, optional SQL/binding review and atomic commits
   with optimistic conflicts. Only suitable non-engine-managed primary-key base tables are editable.
@@ -523,8 +525,9 @@ previews the sort arrow. Shift-click a header adds another sort column, and each
 sorted header then shows its position. Filters support grouped AND/OR and
 IN lists with typed values; quote a numeric string to compare as text. Counts and
 row jumps are explicit: type a row number and press Enter, or use the arrow. Typed inserts and bulk selection deletion remain local
-until staged COMMIT. Arbitrary query results, keyless tables, WITHOUT ROWID and
-hidden/generated columns remain ineligible for generated edits.
+until staged COMMIT. Arbitrary query results, keyless tables, WITHOUT ROWID,
+hidden/generated columns and array, struct or union columns remain ineligible for
+generated edits.
 
 Transfers are separate from retained-window exports. Complete query export runs
 SQL once and writes a new typed JSONL file; it never silently reruns a retained

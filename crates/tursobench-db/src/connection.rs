@@ -149,12 +149,18 @@ pub(crate) struct Engine {
     pub(crate) admission: Admission,
     pub(crate) coordination: Coordination,
 }
-fn local(path: &str, shared: bool) -> Builder {
+/// A builder able to read every database this engine can create: without a
+/// capability, a database that uses it fails to open or, for custom types,
+/// silently shows and accepts unencoded values.
+pub(crate) fn capable(path: &str) -> Builder {
     Builder::new_local(path)
         // Turso's native FTS indexes require both the Cargo `fts` feature and
         // index-method capability when opening existing files or creating indexes.
         .experimental_index_method(true)
-        .experimental_multiprocess_wal(shared)
+        .experimental_custom_types(true)
+}
+fn local(path: &str, shared: bool) -> Builder {
+    capable(path).experimental_multiprocess_wal(shared)
 }
 /// Forces schema validation by reading the catalog.
 async fn validate_schema(c: &Connection) -> Result<(), Failure> {

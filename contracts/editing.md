@@ -4,7 +4,9 @@ Only controlled browse results for proven rowid, non-engine-managed base tables
 with an engine-reported primary key and no hidden/generated columns are editable. Reserved `__turso_internal_`
 storage is inspectable but excluded from generated edits. Views, keyless tables,
 arbitrary SQL results and partial/discarded/error results cannot be edited.
-Original row keys must be non-NULL. Custom types and WITHOUT ROWID are disabled.
+Original row keys must be non-NULL. WITHOUT ROWID is disabled. Custom
+types are edited as their decoded value and validated by the engine; tables with an
+array, struct or union column are read-only.
 
 Drafts are local owned typed data. Rendering, clicking and focus changes issue no
 writes. The inspector stages explicit typed values. The UI requires editor autocommit

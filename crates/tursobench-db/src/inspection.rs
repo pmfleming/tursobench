@@ -240,6 +240,7 @@ pub(crate) fn reference_condition(
             .ok_or_else(|| Failure::input("Relationship columns no longer exist"))?;
         if key.columns.len() == 1
             && parent.binary_collations
+            && ct.kind == tursobench_core::ColumnKind::Plain
             && ct.declared_type.eq_ignore_ascii_case(&pt.declared_type)
         {
             return Ok(format!(

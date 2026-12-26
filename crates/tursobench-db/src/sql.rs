@@ -499,6 +499,7 @@ pub(crate) struct TableFacts {
     pub rowid_key: Option<String>,
     /// From the statement's structure, not text matches.
     pub has_rowid: bool,
+    pub strict: bool,
 }
 /// The facts of `ddl`, or defaults when it is not a CREATE TABLE with columns.
 pub(crate) fn table_facts(ddl: &str) -> TableFacts {
@@ -513,6 +514,7 @@ pub(crate) fn table_facts(ddl: &str) -> TableFacts {
         return TableFacts::default();
     };
     let has_rowid = !options.contains_without_rowid();
+    let strict = options.contains_strict();
     let aliases_rowid = |c: &turso_parser::ast::ColumnDefinition| {
         c.col_type
             .as_ref()
@@ -542,6 +544,7 @@ pub(crate) fn table_facts(ddl: &str) -> TableFacts {
         types,
         rowid_key,
         has_rowid,
+        strict,
     }
 }
 

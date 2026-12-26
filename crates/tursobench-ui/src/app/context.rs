@@ -732,6 +732,7 @@ mod tests {
                 primary_key: 0,
                 hidden: 0,
                 default_sql: None,
+                kind: Default::default(),
             }],
             is_table: true,
             has_rowid: true,
