@@ -329,6 +329,7 @@ async fn describe(c: &Connection, name: &str) -> Reply {
             "primary_key_position": c.primary_key,
             "default": c.default_sql,
             "hidden": c.hidden != 0,
+            "generated": c.generated(),
         })).collect::<Vec<_>>(),
         "indexes": inspection.indexes.iter().map(|i| json!({
             "name": i.name,

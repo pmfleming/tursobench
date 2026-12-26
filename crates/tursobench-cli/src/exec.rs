@@ -390,6 +390,7 @@ fn describe(invocation: &Invocation, target: &dyn Target, mut report: Report) ->
             "primary_key_position": c.primary_key,
             "default": c.default_sql,
             "hidden": c.hidden != 0,
+            "generated": c.generated(),
         })).collect::<Vec<_>>(),
         "indexes": inspection.indexes.iter().map(|i| json!({
             "name": i.name, "unique": i.unique, "partial": i.partial, "columns": i.columns,

@@ -135,8 +135,13 @@ impl App {
     /// Choose a new file on a worker thread and write the retained result to it.
     fn start_export(&mut self, ctx: &egui::Context, scope: &'static str) {
         let result = &self.database.document.result;
-        let (columns, rows) = (result.columns.clone(), result.rows.clone());
         let format = self.database.document.tools.format;
+        let (columns, rows) = match &self.database.document.table {
+            Some(table) if format == Format::Sql => {
+                crate::export::insertable(table, &result.columns, &result.rows)
+            }
+            _ => (result.columns.clone(), result.rows.clone()),
+        };
         let table = self.database.document.tools.export_table.clone();
         let wake = ctx.clone();
         let (tx, rx) = std::sync::mpsc::sync_channel(1);

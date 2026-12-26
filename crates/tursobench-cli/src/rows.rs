@@ -281,6 +281,10 @@ pub(crate) fn rows(invocation: &Invocation, target: &dyn Target, report: Report)
             .map(|r| wanted.iter().map(|&i| r[i].clone()).collect())
             .collect();
     }
+    if invocation.get("format") == Some("sql") {
+        (out.columns, out.rows) =
+            tursobench_db::export::insertable(&shown, &out.columns, &out.rows);
+    }
     let mut report = result_report(report, out, "table-page", Some(&shown.name));
     report.data["offset"] = json!(offset);
     report.data["next_page"] = json!(next);

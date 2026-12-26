@@ -19,7 +19,8 @@ read-only schema preflight and warns that opening may change the file (including
 possible DELETE-to-WAL journal migration). Read-only execution rejects ATTACH and VACUUM, including INTO.
 
 FTS Cargo support and `experimental_index_method(true)` apply to every managed
-open, as does `experimental_custom_types(true)`; multiprocess WAL is enabled for
+open, as do `experimental_custom_types(true)` and
+`experimental_generated_columns(true)`; multiprocess WAL is enabled for
 coordinated sessions and other experimental flags remain off. Native FTS has dedicated coverage;
 this is not qualification of every possible experimental index method.
 Foreign keys are enabled and verified when connections are configured. Editor SQL

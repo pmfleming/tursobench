@@ -1,7 +1,8 @@
 # Typed staged editing
 
 Only controlled browse results for proven rowid, non-engine-managed base tables
-with an engine-reported primary key and no hidden/generated columns are editable. Reserved `__turso_internal_`
+with an engine-reported primary key and no hidden/generated columns are editable.
+Tables with virtual generated columns can be browsed, searched and followed. Reserved `__turso_internal_`
 storage is inspectable but excluded from generated edits. Views, keyless tables,
 arbitrary SQL results and partial/discarded/error results cannot be edited.
 Original row keys must be non-NULL. WITHOUT ROWID is disabled. Custom

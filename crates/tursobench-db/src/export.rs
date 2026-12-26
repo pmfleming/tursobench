@@ -4,7 +4,7 @@ use std::{
     io::{BufWriter, Write},
     path::Path,
 };
-use tursobench_core::{Column, Value, quote_identifier};
+use tursobench_core::{Column, Table, TableColumn, Value, quote_identifier};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Format {
@@ -200,6 +200,27 @@ fn render_delimited(
         w.write_all(b"\r\n").map_err(io)?;
     }
     Ok(())
+}
+/// A table's rows without its generated columns, which INSERT cannot name.
+/// Columns the table does not have are kept.
+pub fn insertable(
+    table: &Table,
+    columns: &[Column],
+    rows: &[Vec<Value>],
+) -> (Vec<Column>, Vec<Vec<Value>>) {
+    let generated = |c: &Column| {
+        let found = table.columns.iter().find(|t| t.name == c.name);
+        found.is_some_and(TableColumn::generated)
+    };
+    let kept: Vec<_> = (0..columns.len())
+        .filter(|&i| !generated(&columns[i]))
+        .collect();
+    (
+        kept.iter().map(|&i| columns[i].clone()).collect(),
+        rows.iter()
+            .map(|row| kept.iter().map(|&i| row[i].clone()).collect())
+            .collect(),
+    )
 }
 fn render_sql(
     w: &mut impl Write,

@@ -2,8 +2,8 @@
 //! what the engine shows, and never store a value its schema forbids.
 use crate::common::{self, Client};
 use tursobench_core::{
-    Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Edit, Filter, FilterExpr, FilterOp,
-    ImportFormat, ImportSpec, InputKind, Value,
+    Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Edit, EventKind, Filter, FilterExpr,
+    FilterOp, ImportFormat, ImportSpec, InputKind, Value,
 };
 use tursobench_db::Operation;
 
@@ -219,4 +219,88 @@ fn arrays_and_structs_can_be_read_but_not_edited() {
     let outcome = h.commit(table, vec![Edit::Update { original, changes }]);
     assert!(matches!(outcome, CommitOutcome::Rejected(_)), "{outcome:?}");
     h.close();
+}
+
+#[test]
+fn generated_columns_can_be_browsed_and_followed_but_not_edited() {
+    let (dir, path) = common::database(
+        "generated.db",
+        &[
+            "CREATE TABLE kind(id INTEGER PRIMARY KEY, name TEXT, label TEXT AS (upper(name)))",
+            "CREATE TABLE items(id INTEGER PRIMARY KEY, price INTEGER, twice INTEGER AS (price * 2), kind INTEGER REFERENCES kind(id))",
+            "CREATE TABLE plain(id INTEGER PRIMARY KEY, v TEXT)",
+            "INSERT INTO kind(id, name) VALUES (1, 'a')",
+            "INSERT INTO items(id, price, kind) VALUES (1, 4, 1), (2, 3, 1)",
+            "INSERT INTO plain VALUES (1, 'x')",
+        ],
+    );
+    let before = common::Files::record(dir.path());
+    let mut h = Client::open(&path, Access::ReadOnly);
+    let mut spec = common::browse("items");
+    spec.sort = Some(2);
+    let sorted = h.run(Operation::Browse(spec));
+    let twice: Vec<_> = sorted.result.rows.iter().map(|r| r[2].clone()).collect();
+    assert_eq!(twice, [Value::Integer(6), Value::Integer(8)]);
+    let table = sorted.table.unwrap();
+    assert!(table.columns[2].generated() && !table.editable());
+    let (columns, rows) =
+        tursobench_db::export::insertable(&table, &sorted.result.columns, &sorted.result.rows);
+    let names: Vec<_> = columns.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["id", "price", "kind"]);
+    assert_eq!(
+        rows[0],
+        [Value::Integer(2), Value::Integer(3), Value::Integer(1)]
+    );
+    let keys = vec![("id".into(), Value::Integer(1))];
+    let kind = h.run(Operation::Lookup {
+        table: "kind".into(),
+        keys,
+    });
+    assert_eq!(kind.result.rows[0][2], text("A"));
+    let key = h.inspect("items").foreign_keys[0].clone();
+    let mut children = common::browse("items");
+    children.options.relation = Some(Box::new((key, vec![Value::Integer(1)])));
+    assert_eq!(h.run(Operation::Browse(children)).result.rows.len(), 2);
+    h.close();
+    assert!(before.unchanged());
+
+    let mut h = Client::open(&path, Access::ReadWrite);
+    let outcome = h.update_first("items", vec![(1, Value::Integer(9))]);
+    assert!(matches!(outcome, CommitOutcome::Rejected(_)), "{outcome:?}");
+    common::committed(&h.update_first("plain", vec![(1, text("y"))]), Some(1));
+    h.sql("UPDATE items SET price = 5 WHERE id = 1");
+    assert_eq!(h.browse("items", 0).1.rows[0][2], Value::Integer(10));
+    intact(&mut h);
+    let backup = dir.path().join("backup.db");
+    let saved = h.run(Operation::BackupAndClose(backup)).transfer;
+    assert!(saved.unwrap().error.is_none());
+    h.close();
+}
+
+#[test]
+fn a_schema_the_engine_refuses_is_named_and_left_unchanged() {
+    let (dir, path) = common::database(
+        "stored.db",
+        &["CREATE TABLE t(a INTEGER, b INTEGER AS (a) VIRTUAL)"],
+    );
+    let mut h = Client::open(&path, Access::ReadWrite);
+    assert!(h.run(Operation::Checkpoint).failure.is_none());
+    h.close();
+    // The engine cannot write a stored column, so turn the virtual one into it.
+    let mut bytes = std::fs::read(&path).unwrap();
+    let found = bytes.windows(7).position(|w| w == b"VIRTUAL").unwrap();
+    bytes[found..found + 7].copy_from_slice(b"STORED ");
+    std::fs::write(&path, &bytes).unwrap();
+    let before = common::Files::record(dir.path());
+    for access in [Access::ReadOnly, Access::ReadWrite] {
+        let (_session, event) = common::start(&path, access);
+        let EventKind::Failed(failure) = event else {
+            panic!("{event:?}");
+        };
+        assert!(
+            failure.message.contains("STORED generated column"),
+            "{failure}"
+        );
+    }
+    assert!(before.unchanged());
 }

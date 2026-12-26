@@ -86,6 +86,8 @@ unsupported. Shared access is an experimental Linux preview feature.
   See [FTS support and validation](fts.md).
 - Turso custom types (`uuid`, `numeric`, `json`, your own `CREATE TYPE`…) shown
   decoded, and validated on every edit and import.
+- Tables with virtual generated columns can be browsed, filtered and exported; SQL
+  export leaves those columns out so the file can be loaded again.
 - Persistent SQL-editor transactions, explicit commit/rollback, managed close.
 - Local staged inserts/updates/deletes, direct explicit commit, optional SQL/binding review and atomic commits
   with optimistic conflicts. Only suitable non-engine-managed primary-key base tables are editable.
@@ -497,6 +499,9 @@ transaction. Existing JSON preferences are left untouched and are not imported.
 See [storage details](data-formats.md) for the schema, limits and recovery behavior.
 
 ## Important limits
+
+Turso refuses a whole database that contains a STORED generated column or a virtual
+table it has no module for, such as SQLite FTS5 or R-Tree. The error names which one.
 
 Discard can interrupt a supported SELECT/EXPLAIN read; writes and RETURNING finish
 when output is discarded. A cooperative engine deadline defaults to 30 seconds.

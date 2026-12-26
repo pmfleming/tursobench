@@ -322,6 +322,8 @@ pub struct TableColumn {
     pub declared_type: String,
     pub not_null: bool,
     pub primary_key: i64,
+    /// As `PRAGMA table_xinfo` reports it: 0 for an ordinary column, 1 for a
+    /// virtual table's hidden column, 2 or 3 for a generated one.
     pub hidden: i64,
     pub default_sql: Option<String>,
     pub kind: ColumnKind,
@@ -342,6 +344,10 @@ pub enum ColumnKind {
     Composite,
 }
 impl TableColumn {
+    /// Computed by the engine from the row's other columns, so never written.
+    pub fn generated(&self) -> bool {
+        matches!(self.hidden, 2 | 3)
+    }
     /// Text bytes this descriptor retains.
     pub fn bytes(&self) -> usize {
         self.name.len()
@@ -375,6 +381,10 @@ impl Table {
         self.name
             .get(..prefix.len())
             .is_some_and(|name| name.eq_ignore_ascii_case(prefix))
+    }
+    /// Whether its columns can all be selected by name.
+    pub fn readable(&self) -> bool {
+        !self.columns.is_empty() && self.columns.iter().all(|c| c.hidden == 0 || c.generated())
     }
     pub fn editable(&self) -> bool {
         self.is_table

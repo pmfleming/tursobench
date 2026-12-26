@@ -158,6 +158,7 @@ pub(crate) fn capable(path: &str) -> Builder {
         // index-method capability when opening existing files or creating indexes.
         .experimental_index_method(true)
         .experimental_custom_types(true)
+        .experimental_generated_columns(true)
 }
 fn local(path: &str, shared: bool) -> Builder {
     capable(path).experimental_multiprocess_wal(shared)
@@ -188,6 +189,24 @@ fn database_file(path: &Path) -> Result<PathBuf, Failure> {
     }
     Ok(path)
 }
+/// Says what a schema the engine refuses contains. One such object stops the
+/// whole database from opening, and the engine's own message does not say so.
+fn explain(failure: &mut Failure) {
+    let mentions = |text: &str| failure.message.contains(text);
+    let object = if mentions("Stored generated columns are not supported") {
+        "a table with a STORED generated column"
+    } else if mentions("Virtual table module not found") || mentions("'USING' in module name") {
+        "a virtual table, such as SQLite FTS5 or R-Tree, whose module Turso does not have"
+    } else {
+        return;
+    };
+    failure.message = format!(
+        "This database contains {object}. Turso 0.8.3 cannot open a database with one, even to \
+         read its other tables. The file was not changed; remove the object from a copy with \
+         SQLite to read the rest here. ({})",
+        failure.message
+    );
+}
 /// Opens the session engine; a failure also names applications holding the file.
 pub(crate) async fn open(
     path: &Path,
@@ -195,6 +214,7 @@ pub(crate) async fn open(
     settings: ConnectionSettings,
 ) -> Result<Engine, Failure> {
     engine(path, access, settings).await.map_err(|mut failure| {
+        explain(&mut failure);
         let usage = crate::access::processes_using(path);
         if !usage.applications.is_empty() {
             let names = usage.applications.join(", ");

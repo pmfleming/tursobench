@@ -473,8 +473,10 @@ impl ColumnRow<'_> {
             } else {
                 String::new()
             },
-            if c.hidden > 0 {
-                format!(" · hidden {}", c.hidden)
+            if c.generated() {
+                " · generated".into()
+            } else if c.hidden > 0 {
+                " · hidden".into()
             } else {
                 String::new()
             },
@@ -843,7 +845,7 @@ mod tests {
                     .iter()
                     .any(|(_, n)| n.label().is_some_and(|s| s.contains("field_3")
                         && s.contains("DEFAULT 7")
-                        && s.contains("hidden 2")))
+                        && s.contains("generated")))
             );
         }
         let size = egui::vec2(396.0, 232.0);

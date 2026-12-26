@@ -413,9 +413,9 @@ fn browse_sql(
     spec: Browse,
     relation: Option<(String, Vec<Value>)>,
 ) -> Result<(String, Vec<Value>), Failure> {
-    if table.columns.is_empty() || table.columns.iter().any(|c| c.hidden != 0) {
+    if !table.readable() {
         return Err(Failure::input(
-            "Hidden/generated columns are not supported by this browser",
+            "Hidden virtual-table columns are not supported by this browser",
         ));
     }
     let (mut builder, mut predicates) = filtered(table, &spec, relation)?;

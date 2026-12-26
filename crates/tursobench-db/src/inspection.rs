@@ -142,10 +142,7 @@ pub(crate) fn lookup_sql(
     table: &Table,
     keys: Vec<(String, Value)>,
 ) -> Result<(String, Vec<Value>), Failure> {
-    if keys.is_empty()
-        || keys.len() > table.columns.len()
-        || table.columns.iter().any(|c| c.hidden != 0)
-    {
+    if keys.is_empty() || keys.len() > table.columns.len() || !table.readable() {
         return Err(Failure::input("Unsupported related-row lookup"));
     }
     let mut predicates = Vec::new();
@@ -213,11 +210,8 @@ pub(crate) fn reference_condition(
 ) -> Result<String, Failure> {
     if key.columns.is_empty()
         || key.columns.len() != values.len()
-        || child
-            .columns
-            .iter()
-            .chain(&parent.columns)
-            .any(|c| c.hidden != 0)
+        || !child.readable()
+        || !parent.readable()
         || values.contains(&Value::Null)
     {
         return Err(Failure::input("Unsupported or NULL reverse reference"));
