@@ -1,3 +1,43 @@
+# Database safety work — 2026-12-27
+
+Measured after the custom-type, MVCC, cancellation, Rust 1.101 and Turso 0.8.4
+changes, then again after the refactor below. Both runs use the same `rqlens`
+(SHA-256 `bf17507d…e350`), configuration and source roots, including tests.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Maximum cognitive complexity | 58 | 22 |
+| Sum of cognitive complexity | 8,649 | 8,579 |
+| Functions above cognitive 25 | 2 | 0 |
+| Functions at cognitive 20 or more | 15 | 10 |
+| Duplicated source lines | 1,459 (1.88%) | 1,276 (1.64%) |
+| Glob imports | 6 | 0 |
+| Lint suppressions, Clippy's included | 4 | 2 |
+| Unsafe blocks (undocumented) | 13 (0) | 13 (0) |
+| Functions with no coverage | 111 | 108 |
+| Lines coverage (%) | 89.35 | 89.63 |
+| Regions coverage (%) | 88.48 | 88.78 |
+| Sum of module locality risk ↓ | 2,559.75 | 2,575.5 |
+
+- **Command line:** the argument parser (58) reads words, options and values in
+  separate steps. Result tables, unexpected answers and recording failures each
+  have one helper, and the assistant and the command line describe a table with
+  the same code. Help, completions, plain output and decoding gained tests.
+- **Database worker:** event delivery is split into routed answers and the
+  session's stream; the choice of a statement's limit and the reading of an
+  interrupt are functions of their own; the activity log's lists share one reader.
+- **Interface:** the assistant's live and recorded rows share one state icon, and
+  four file-dialog and export polls share one helper.
+- **Tests:** two interface tests failed under load because the wait helper did not
+  see a query running in another tile; it now does.
+
+Locality risk rises by 0.6% from the shared helpers' extra module edges. The
+uncovered functions are mostly the desktop smoke scenes, the engine spike and
+native file dialogs, which these measurements do not run. The remaining
+`unwrap` findings are in tests or on mutexes and locally checked invariants.
+
+---
+
 # Record tile and blob viewer — 2026-11-26
 
 The blob viewer (redesign v13) added the `tursobench-blob` crate and the record
