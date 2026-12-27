@@ -36,6 +36,21 @@ pub(super) fn start_task<T: Send + 'static>(
     Ok(rx)
 }
 
+/// What the `task` sent, or `stopped` if it ended without a word, clearing it;
+/// `None` while it runs.
+pub(super) fn finished<T>(
+    task: &mut Option<Receiver<Result<T, String>>>,
+    stopped: &str,
+) -> Option<Result<T, String>> {
+    let result = match task.as_ref()?.try_recv() {
+        Ok(result) => result,
+        Err(TryRecvError::Empty) => return None,
+        Err(TryRecvError::Disconnected) => Err(stopped.into()),
+    };
+    *task = None;
+    Some(result)
+}
+
 /// Ask where to save a value named `name`; with `bytes`, write them there as
 /// a new file. Runs on the dialog's own thread.
 pub(super) fn save_value_dialog(name: &str, bytes: Option<std::sync::Arc<[u8]>>) -> SaveResult {
@@ -142,17 +157,10 @@ impl App {
     }
 
     pub(super) fn poll_picker(&mut self) {
-        let Some(rx) = &self.picker else {
+        let stopped = "The file chooser worker disconnected unexpectedly";
+        let Some(result) = finished(&mut self.picker, stopped) else {
             return;
         };
-        let result = match rx.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => {
-                Err("The file chooser worker disconnected unexpectedly".into())
-            }
-        };
-        self.picker = None;
         if let Some(list) = self.databases.picking_folder.take() {
             self.folder_picked(list, result);
         } else {

@@ -125,18 +125,10 @@ impl App {
         let Some(view) = self.value_view() else {
             return;
         };
-        let Some(rx) = &view.save else {
+        let Some(result) = files::finished(&mut view.save, "The save dialog stopped") else {
             return;
         };
-        let result = match rx.try_recv() {
-            Ok(result) => result.and_then(|saved| saved),
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err("The save dialog stopped".into())
-            }
-        };
-        view.save = None;
-        match result {
+        match result.and_then(|chosen| chosen) {
             Ok(Some(path)) => self.value_saved_to(path),
             Ok(None) => {}
             Err(e) => view.message = e,

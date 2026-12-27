@@ -228,18 +228,10 @@ impl App {
         let Some(view) = self.database.document.tools.values.view.as_mut() else {
             return;
         };
-        let Some(rx) = &view.load else {
+        let Some(result) = files::finished(&mut view.load, "The file dialog stopped") else {
             return;
         };
-        let result = match rx.try_recv() {
-            Ok(result) => result.and_then(|read| read),
-            Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                Err("The file dialog stopped".into())
-            }
-        };
-        view.load = None;
-        match result {
+        match result.and_then(|chosen| chosen) {
             Ok(Some(bytes)) => {
                 let _ = self.stage_value_bytes(bytes);
             }

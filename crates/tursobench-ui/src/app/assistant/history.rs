@@ -8,6 +8,7 @@ use super::super::{
     icons::{self, Icon},
     presentation::{self, Intent},
 };
+use super::transcript::{first_line, state_icon};
 use crate::appearance::Tokens;
 use eframe::egui;
 use tursobench_db::activity::{Action as Record, Session, State};
@@ -103,15 +104,6 @@ fn state_label(state: State) -> &'static str {
         State::Expired => "approval expired",
         State::Interrupted => "interrupted",
     }
-}
-/// The first line of `sql`, shortened.
-fn first_line(sql: &str) -> String {
-    let line = sql.trim().lines().next().unwrap_or("").trim();
-    let mut short: String = line.chars().take(40).collect();
-    if short.len() < line.len() || sql.trim().lines().nth(1).is_some() {
-        short.push('…');
-    }
-    short
 }
 /// A command's arguments as `name value` pairs, when they were kept.
 fn arguments(record: &Record) -> String {
@@ -366,64 +358,50 @@ fn record_ui(ui: &mut egui::Ui, record: &Record, clicks: &mut Vec<Click>) {
     let sql = record.sql.clone().filter(|s| !s.trim().is_empty());
     let arguments = arguments(record);
     let summary = match &sql {
-        Some(sql) => egui::RichText::new(first_line(sql)).monospace().small(),
+        Some(sql) => egui::RichText::new(first_line(sql, 40)).monospace().small(),
         None if arguments.is_empty() => egui::RichText::new(&record.command).small(),
         None => egui::RichText::new(format!("{} · {arguments}", record.command)).small(),
     };
     ui.horizontal(|ui| {
-        let opens = sql.is_some();
-        let sense = if opens {
-            egui::Sense::click()
-        } else {
-            egui::Sense::hover()
-        };
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), sense);
-        let shown = if response.hovered() && opens {
-            ui.visuals().strong_text_color()
-        } else {
-            color
-        };
-        icons::paint(ui.painter(), rect, command_icon(&record.command), shown);
-        if opens {
-            response
-                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, OPEN_RECORDED));
-            let response = response
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(format!("{OPEN_RECORDED} · {state}"));
-            if response.clicked()
-                && let Some(sql) = &sql
-            {
-                clicks.push(Click::Sql {
-                    sql: sql.trim().to_owned(),
-                    parameters: record.parameters.clone(),
-                });
-            }
-        } else {
-            response.on_hover_text(format!("{} · {state}", record.command));
+        let open = sql.as_ref().map(|_| OPEN_RECORDED);
+        let idle = format!("{} · {state}", record.command);
+        if state_icon(ui, command_icon(&record.command), color, open, &idle, state) {
+            clicks.extend(sql.as_deref().map(|sql| recorded_sql(record, sql)));
         }
         // Markers come before the summary, which a long statement can fill.
-        if matches!(record.state, State::Running | State::Pending) {
-            ui.spinner();
-        }
-        if record.write {
-            icons::hint(ui, Icon::Edit, 14.0, "A write");
-        }
-        if record.attached {
-            icons::hint(
-                ui,
-                Icon::Desktop,
-                14.0,
-                "Run by this app on its open session",
-            );
-        }
-        if sql.is_none() && record.arguments.is_none() {
-            lock(ui);
-        }
+        markers(ui, record, sql.is_some());
         egui::CollapsingHeader::new(summary)
             .id_salt("record")
             .default_open(false)
             .show(ui, |ui| details(ui, record, sql.as_deref(), clicks));
     });
+}
+
+/// Whether the command still runs, wrote, ran in this app, and kept its SQL.
+fn markers(ui: &mut egui::Ui, record: &Record, has_sql: bool) {
+    if matches!(record.state, State::Running | State::Pending) {
+        ui.spinner();
+    }
+    if record.write {
+        icons::hint(ui, Icon::Edit, 14.0, "A write");
+    }
+    if record.attached {
+        icons::hint(
+            ui,
+            Icon::Desktop,
+            14.0,
+            "Run by this app on its open session",
+        );
+    }
+    if !has_sql && record.arguments.is_none() {
+        lock(ui);
+    }
+}
+fn recorded_sql(record: &Record, sql: &str) -> Click {
+    Click::Sql {
+        sql: sql.trim().to_owned(),
+        parameters: record.parameters.clone(),
+    }
 }
 
 fn details(ui: &mut egui::Ui, record: &Record, sql: Option<&str>, clicks: &mut Vec<Click>) {
@@ -443,10 +421,7 @@ fn details(ui: &mut egui::Ui, record: &Record, sql: Option<&str>, clicks: &mut V
                         }
                         if icons::control(ui, Icon::Sql, OPEN_RECORDED, "", false, false).clicked()
                         {
-                            clicks.push(Click::Sql {
-                                sql: sql.trim().to_owned(),
-                                parameters: record.parameters.clone(),
-                            });
+                            clicks.push(recorded_sql(record, sql));
                         }
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Min), |ui| {
                             ui.add(

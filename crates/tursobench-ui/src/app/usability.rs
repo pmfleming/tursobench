@@ -2,7 +2,6 @@ use super::presentation::{self, Intent};
 use super::{App, View};
 use crate::export::Format;
 use eframe::egui;
-use std::sync::mpsc::TryRecvError;
 use tursobench_core::Delivery;
 
 impl App {
@@ -13,15 +12,10 @@ impl App {
                 self.database.status = format!("Could not save application preferences: {e}");
             }
         }
-        let Some(rx) = &self.database.export_job else {
+        let stopped = "Export worker stopped unexpectedly";
+        let Some(result) = super::files::finished(&mut self.database.export_job, stopped) else {
             return;
         };
-        let result = match rx.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Disconnected) => Err("Export worker stopped unexpectedly".into()),
-            Err(TryRecvError::Empty) => return,
-        };
-        self.database.export_job = None;
         self.database.status = result.unwrap_or_else(|e| format!("Export failed: {e}"));
         if self.quit && self.database.session.is_some() {
             self.request_close();

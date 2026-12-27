@@ -56,7 +56,7 @@ fn tool_ui(
         tools::LIST_TABLES => (Icon::Data, "Listed tables".to_owned()),
         tools::DESCRIBE_TABLE => (Icon::Structure, format!("Described {}", argument("name"))),
         // The SQL icon, as on a code block: it opens the query, it does not run it.
-        tools::RUN_QUERY => (Icon::Sql, first_line(argument("sql"))),
+        tools::RUN_QUERY => (Icon::Sql, first_line(argument("sql"), 60)),
         tools::PROPOSE_SQL => (Icon::Sql, "Proposed SQL".to_owned()),
         other => (Icon::Command, other.to_owned()),
     };
@@ -78,30 +78,9 @@ fn tool_ui(
                 // A query's icon opens it in the editor; its colour is the call's state.
                 let sql = argument("sql");
                 let opens = name == tools::RUN_QUERY && !sql.trim().is_empty();
-                let sense = if opens {
-                    egui::Sense::click()
-                } else {
-                    egui::Sense::hover()
-                };
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), sense);
-                let color = if response.hovered() && opens {
-                    ui.visuals().strong_text_color()
-                } else {
-                    color
-                };
-                icons::paint(ui.painter(), rect, icon, color);
-                if opens {
-                    response.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, true, OPEN_QUERY)
-                    });
-                    let response = response
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text(format!("{OPEN_QUERY} · {state}"));
-                    if response.clicked() {
-                        actions.push(Action::OpenSql(sql.trim().to_owned()));
-                    }
-                } else {
-                    response.on_hover_text(format!("{name} · {state}"));
+                let open = opens.then_some(OPEN_QUERY);
+                if state_icon(ui, icon, color, open, &format!("{name} · {state}"), state) {
+                    actions.push(Action::OpenSql(sql.trim().to_owned()));
                 }
                 egui::CollapsingHeader::new(text)
                     .id_salt("tool")
@@ -112,6 +91,38 @@ fn tool_ui(
                 }
             });
         });
+}
+
+/// A row's icon in the colour of its state, described by `idle` when hovered.
+/// With `open` it is a button of that name; true when it was clicked.
+pub(super) fn state_icon(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    color: egui::Color32,
+    open: Option<&str>,
+    idle: &str,
+    state: &str,
+) -> bool {
+    let sense = match open {
+        Some(_) => egui::Sense::click(),
+        None => egui::Sense::hover(),
+    };
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), sense);
+    let color = if open.is_some() && response.hovered() {
+        ui.visuals().strong_text_color()
+    } else {
+        color
+    };
+    icons::paint(ui.painter(), rect, icon, color);
+    let Some(name) = open else {
+        response.on_hover_text(idle);
+        return false;
+    };
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("{name} · {state}"))
+        .clicked()
 }
 
 /// A tool call's SQL, then its result, or a spinner while it runs.
@@ -135,9 +146,10 @@ fn tool_details(
     }
 }
 
-fn first_line(sql: &str) -> String {
+/// The first line of `sql`, cut to `most` characters.
+pub(super) fn first_line(sql: &str, most: usize) -> String {
     let line = sql.trim().lines().next().unwrap_or("").trim();
-    let mut short: String = line.chars().take(60).collect();
+    let mut short: String = line.chars().take(most).collect();
     if short.len() < line.len() || sql.trim().lines().nth(1).is_some() {
         short.push('…');
     }
