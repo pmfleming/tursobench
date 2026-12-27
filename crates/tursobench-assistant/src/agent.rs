@@ -227,11 +227,15 @@ impl Agent {
         let (inbox, input) = mpsc::channel();
         let (sender, updates) = mpsc::channel();
         let tail = Arc::new(Mutex::new(String::new()));
+        let (collected, all_collected) = mpsc::channel();
         {
             let tail = tail.clone();
             std::thread::Builder::new()
                 .name("agent-stderr".into())
-                .spawn(move || collect_tail(stderr, &tail))?;
+                .spawn(move || {
+                    collect_tail(stderr, &tail);
+                    let _ = collected.send(());
+                })?;
         }
         let lines = inbox.clone();
         std::thread::Builder::new()
@@ -254,6 +258,9 @@ impl Agent {
                 }
                 link.stdin = None;
                 let status = reap(&exit);
+                // Its last words may still be in the pipe. A process it left
+                // behind can hold the pipe open, so don't wait for long.
+                let _ = all_collected.recv_timeout(std::time::Duration::from_secs(1));
                 let message = exit_message(status, tail.lock().unwrap().trim());
                 link.emit(Update::Exited { message });
             })?;
