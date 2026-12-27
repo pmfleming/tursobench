@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["tools/engine-spike", "crates/tursobench-core", "crates/tursobench-blob", "crates/tursobench-db", "crates/tursobench-assistant", "crates/tursobench-cli", "crates/tursobench-ui"]
-exclude = ["vendor/tantivy-sstable", "vendor/turso"]
+exclude = ["vendor/tantivy-sstable", "vendor/turso", "vendor/turso_core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -27,6 +27,8 @@ serde_json = "1"
 [patch.crates-io]
 # Expose existing SDK interrupt/deadline methods without changing engine version.
 turso = { path = "vendor/turso" }
+# Turso 0.8.3 does not compile on Rust 1.100 or later without an upstream fix.
+turso_core = { path = "vendor/turso_core" }
 # Turso's Tantivy dependency otherwise constrains zstd to a vulnerable 0.13 release.
 tantivy-sstable = { path = "vendor/tantivy-sstable" }
 

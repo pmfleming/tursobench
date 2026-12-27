@@ -8,6 +8,14 @@ unchanged. Source archive hash, upstream revision, scope and MIT license provena
 are recorded in [turso/PATCH.md](turso/PATCH.md). Remove this patch when an allowed
 upstream wrapper exposes equivalent APIs and passes the compatibility suite.
 
+## Turso engine
+
+`turso_core/` contains the published **0.8.3** engine with the one-line upstream
+fix it needs to compile on Rust 1.100 or later, and without its build-time git
+lookup. Source archive hash, upstream revision and scope are recorded in
+[turso_core/PATCH.md](turso_core/PATCH.md). Remove this patch when the pinned
+engine version includes the fix.
+
 ## FTS compression dependency
 
 `tantivy-sstable/` contains the published `tantivy-sstable` **0.7.0** crate's
