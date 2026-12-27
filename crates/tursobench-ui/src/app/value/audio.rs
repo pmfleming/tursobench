@@ -251,10 +251,12 @@ mod tests {
         let run = Run::start(command, Arc::from([]), egui::Context::default()).unwrap();
 
         let started = Instant::now();
-        while !ready.exists() && started.elapsed() < Duration::from_secs(3) {
+        let mut pid = String::new();
+        // The shell creates the file before it writes the process ID.
+        while !pid.ends_with('\n') && started.elapsed() < Duration::from_secs(3) {
             std::thread::sleep(Duration::from_millis(10));
+            pid = fs::read_to_string(&ready).unwrap_or_default();
         }
-        let pid = fs::read_to_string(ready).unwrap();
         let stopped = Instant::now();
         drop(run);
         assert!(stopped.elapsed() < Duration::from_secs(2));
