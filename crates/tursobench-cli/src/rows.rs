@@ -9,8 +9,8 @@ use crate::{
 };
 use serde_json::{Map, Value as Json, json};
 use tursobench_core::{
-    Browse, BrowseOptions, Column, EventKind, Failure, Filter, FilterExpr, FilterOp, ForeignKey,
-    Inspection, Table, Value,
+    Browse, BrowseOptions, Column, ColumnKind, EventKind, Failure, Filter, FilterExpr, FilterOp,
+    ForeignKey, Inspection, Table, Value,
 };
 use tursobench_db::{Operation, profile};
 
@@ -89,7 +89,12 @@ fn condition(table: &Table, text: &str) -> Result<FilterExpr, Usage> {
         )));
     };
     let column = column(table, text[..at].trim())?;
-    let value = value(&text[at + symbol.len()..])?;
+    let text = &text[at + symbol.len()..];
+    let mut value = value(text)?;
+    if table.columns[column].kind == ColumnKind::Computed && matches!(value, Value::Real(_)) {
+        // The digits as written, which a REAL would round.
+        value = Value::Text(text.trim().into());
+    }
     Ok(FilterExpr::Compare(Filter { column, op, value }))
 }
 fn membership(table: &Table, text: &str) -> Result<FilterExpr, Usage> {
@@ -321,14 +326,18 @@ fn not_found(invocation: &Invocation, table: &str) -> Failure {
 
 pub(crate) fn row(invocation: &Invocation, target: &dyn Target, mut report: Report) -> Outcome {
     let table = inspect(target, invocation.get("table").unwrap_or_default())?.table;
-    let Some((columns, row)) = lookup(invocation, target, &table)? else {
+    let Some((mut columns, row)) = lookup(invocation, target, &table)? else {
         return Err(not_found(invocation, &table.name).into());
     };
     report.data = json!({"table": table.name, "row": object(&columns, &row)});
     report.outcome.rows = Some(1);
+    let mut rows = vec![row];
+    if invocation.get("format") == Some("sql") {
+        (columns, rows) = tursobench_db::export::insertable(&table, &columns, &rows);
+    }
     report.grid = Some(Grid {
         columns,
-        rows: vec![row],
+        rows,
         table: Some(table.name),
         scope: "single-retained-row".into(),
     });

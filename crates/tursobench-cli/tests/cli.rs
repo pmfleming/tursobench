@@ -564,3 +564,24 @@ fn sql_tools_scripts_exports_and_previews() {
             .any(|o| o["operation"] == "Admin" && o["withheld"].is_string())
     );
 }
+
+#[test]
+fn rows_leave_out_generated_columns_as_sql_and_compare_decimals() {
+    let env = Env::new();
+    let db = env.database(
+        "typed.db",
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, n numeric(18,2), twice INTEGER AS (id*2) VIRTUAL) STRICT",
+            "INSERT INTO t(id, n) VALUES(1,'2.00'),(2,'10.00'),(3,'900719925474099.11')",
+        ],
+    );
+    let (code, sql) = env.text(&["row", &db, "t", "--key", "id=1", "--format", "sql"]);
+    assert_eq!(code, 0, "{sql}");
+    assert!(sql.contains("(\"id\", \"n\")"), "{sql}");
+    for (filter, id) in [("n<10.00", 1), ("n>900719925474099.10", 3)] {
+        let (code, out) = env.run(&["rows", &db, "t", "--where", filter]);
+        assert_eq!(code, 0, "{out}");
+        let rows = out["result"]["rows"].as_array().unwrap();
+        assert!(rows.len() == 1 && rows[0][0] == id, "{filter}: {out}");
+    }
+}

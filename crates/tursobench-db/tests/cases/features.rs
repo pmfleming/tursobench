@@ -5,7 +5,7 @@ use tursobench_core::{
     Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Coordination, Edit, ErrorKind,
     EventKind, Filter, FilterExpr, FilterOp, ImportFormat, ImportSpec, InputKind, Value,
 };
-use tursobench_db::{Diagnostic, Operation};
+use tursobench_db::{Diagnostic, Operation, profile};
 
 const UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const OTHER: &str = "650e8400-e29b-41d4-a716-446655440000";
@@ -485,5 +485,62 @@ fn deletes_cascade_within_a_table_and_failed_updates_change_nothing() {
     h.sql("COMMIT");
     let kept = h.sql("SELECT id FROM n ORDER BY id").rows;
     assert_eq!(kept, [1, 2, 5, 15].map(|id| [Value::Integer(id)]));
+    h.close();
+}
+
+#[test]
+fn decimals_filter_and_profile_by_number_and_keep_every_digit() {
+    let (_dir, path) = common::database(
+        "decimals.db",
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, n numeric(18,2), twice INTEGER AS (id*2) VIRTUAL) STRICT",
+            "INSERT INTO t(id, n) VALUES(1,'-5.00'),(2,'2.00'),(3,'10.00'),(4,'900719925474099.11'),(5,NULL)",
+            "CREATE INDEX by_n ON t(n)",
+        ],
+    );
+    let mut h = Client::open(&path, Access::ReadOnly);
+    let cases = [
+        (FilterOp::Less, "10.00", vec![1, 2]),
+        (FilterOp::GreaterOrEqual, "9", vec![3, 4]),
+        (FilterOp::Equal, "2", vec![2]),
+        (FilterOp::Equal, "900719925474099.11", vec![4]),
+        (FilterOp::NotEqual, "10", vec![1, 2, 4, 5]),
+    ];
+    for (op, value, ids) in cases {
+        let filter = Filter {
+            column: 1,
+            op,
+            value: text(value),
+        };
+        let reply = h.run(Operation::Browse(Browse {
+            filters: vec![filter],
+            ..common::browse("t")
+        }));
+        reply.assert_succeeded();
+        let found: Vec<_> = reply.result.rows.iter().map(|r| r[0].clone()).collect();
+        assert_eq!(
+            found,
+            ids.into_iter().map(Value::Integer).collect::<Vec<_>>(),
+            "{op:?} {value}"
+        );
+    }
+    let profile = h.run(Operation::Profile(profile::Request {
+        table: "t".into(),
+        column: None,
+        sample_rows: Some(3),
+    }));
+    profile.assert_succeeded();
+    let metric = |column: &str, name: &str| {
+        let row = profile
+            .result
+            .rows
+            .iter()
+            .find(|r| r[0] == text(column) && r[1] == text(name));
+        row.unwrap_or_else(|| panic!("{column} {name}"))[2].clone()
+    };
+    assert_eq!(metric("n", "minimum"), text("-5.00"));
+    assert_eq!(metric("n", "maximum"), text("10.00"));
+    assert_eq!(metric("n", "numeric sum (real)"), Value::Real(7.0));
+    assert_eq!(metric("twice", "maximum"), Value::Integer(6));
     h.close();
 }

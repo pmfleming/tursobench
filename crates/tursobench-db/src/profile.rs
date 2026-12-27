@@ -1,4 +1,4 @@
-use tursobench_core::{Failure, Table, quote_identifier};
+use tursobench_core::{ColumnKind, Failure, Table, quote_identifier};
 
 #[derive(Clone, Debug)]
 pub struct Request {
@@ -15,7 +15,10 @@ pub(crate) fn query(table: &Table, request: &Request, stddev: bool) -> Result<St
     let columns: Vec<_> = table
         .columns
         .iter()
-        .filter(|c| c.hidden == 0 && request.column.as_ref().is_none_or(|name| name == &c.name))
+        .filter(|c| {
+            (c.hidden == 0 || c.generated())
+                && request.column.as_ref().is_none_or(|name| name == &c.name)
+        })
         .collect();
     if columns.is_empty() || columns.len() > 24 {
         return Err(Failure::input(
@@ -70,7 +73,25 @@ pub(crate) fn query(table: &Table, request: &Request, stddev: bool) -> Result<St
     for (index, column) in columns.into_iter().enumerate() {
         let c = quote_identifier(&column.name);
         let label = format!("'{}'", column.name.replace('\'', "''"));
-        let numeric = format!("CASE WHEN typeof({c}) IN ('integer','real') THEN {c} END");
+        // Decimals reach this query as text, which sorts 10 before 9.
+        let decimal = column.kind == ColumnKind::Computed
+            && column
+                .declared_type
+                .to_ascii_lowercase()
+                .starts_with("numeric");
+        let (numeric, extremes) = if decimal {
+            let n = format!("CAST({c} AS REAL)");
+            let extreme = |direction| {
+                format!(
+                    "(SELECT {c} FROM profile_source WHERE {c} IS NOT NULL ORDER BY {n} {direction} LIMIT 1)"
+                )
+            };
+            (n.clone(), (extreme("ASC"), extreme("DESC")))
+        } else {
+            let n = format!("CASE WHEN typeof({c}) IN ('integer','real') THEN {c} END");
+            (n, (format!("min({c})"), format!("max({c})")))
+        };
+        let (minimum, maximum) = extremes;
         let text = format!("CASE WHEN typeof({c})='text' THEN length({c}) END");
         let deviation = if stddev {
             format!("stddev({numeric})")
@@ -82,7 +103,7 @@ pub(crate) fn query(table: &Table, request: &Request, stddev: bool) -> Result<St
         let stats = format!("profile_stats_{index}");
         sources.push(format!(
             "{stats} AS MATERIALIZED (SELECT count(*) AS population, count({c}) AS non_null, \
-             count(DISTINCT {c}) AS distinct_count, min({c}) AS v_min, max({c}) AS v_max, \
+             count(DISTINCT {c}) AS distinct_count, {minimum} AS v_min, {maximum} AS v_max, \
              count({numeric}) AS numeric_count, avg({numeric}) AS numeric_avg, \
              total({numeric}) AS numeric_sum, min({text}) AS text_min, \
              max({text}) AS text_max, avg({text}) AS text_avg, \

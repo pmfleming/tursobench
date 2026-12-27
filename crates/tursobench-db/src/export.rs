@@ -300,7 +300,7 @@ pub fn cell_text(value: &Value) -> String {
         Value::Deferred(_) => value.preview(),
     }
 }
-fn sql_literal(value: &Value) -> Result<String, String> {
+pub(crate) fn sql_literal(value: &Value) -> Result<String, String> {
     Ok(match value {
         Value::Null => "NULL".into(),
         Value::Integer(n) => n.to_string(),

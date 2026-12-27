@@ -171,6 +171,24 @@ impl Predicates<'_> {
         self.params.push(value.clone());
         Ok(format!("?{}", self.params.len()))
     }
+    /// Whether `column` compares with `value` as `operator` says. The engine
+    /// uses a type's own comparison only for a literal, and compares a bound
+    /// value with the text shown, where 9 comes after 10. An index on such a
+    /// column is sought by the wrong form, which `IS 1` prevents.
+    fn test(&mut self, column: usize, operator: &str, value: &Value) -> Result<String, Failure> {
+        let name = self.column(column)?;
+        let bound = self.bind(value)?;
+        if self.table.columns[column].kind != ColumnKind::Computed || *value == Value::Null {
+            return Ok(format!("{name} {operator} {bound}"));
+        }
+        self.params.pop();
+        let literal = crate::export::sql_literal(value).map_err(Failure::input)?;
+        Ok(match operator {
+            "IS" => format!("({name} = {literal}) IS 1"),
+            "IS NOT" => format!("({name} = {literal}) IS NOT 1"),
+            _ => format!("({name} {operator} {literal}) IS 1"),
+        })
+    }
     fn expression(&mut self, expr: &FilterExpr, depth: usize) -> Result<String, Failure> {
         if depth > 8 {
             return Err(Failure::input("Filter nesting exceeds 8 levels"));
@@ -204,7 +222,7 @@ impl Predicates<'_> {
                     // The engine's IN compares a custom type's stored form.
                     let equal = values
                         .iter()
-                        .map(|v| Ok(format!("{col} = {}", self.bind(v)?)))
+                        .map(|v| self.test(*column, "=", v))
                         .collect::<Result<Vec<_>, Failure>>()?;
                     return Ok(format!("({})", equal.join(" OR ")));
                 }
@@ -234,8 +252,7 @@ impl Predicates<'_> {
             return Ok(format!("{col} {operator}"));
         }
         if *op != FilterOp::Contains {
-            let p = self.bind(value)?;
-            return Ok(format!("{col} {operator} {p}"));
+            return self.test(*column, operator, value);
         }
         let Value::Text(text) = value else {
             return Err(Failure::input("Contains requires a TEXT value"));

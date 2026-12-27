@@ -173,8 +173,20 @@ impl Sheet {
         self.rows[0].len()
     }
 }
-/// The storage class a column's declared type suggests, by SQLite's affinity rules.
+/// The storage class a column's declared type suggests, by SQLite's affinity
+/// rules. The name of a custom type says nothing, so its encoder gets the text.
 fn declared_kind(column: &tursobench_core::TableColumn) -> CellKind {
+    const INTEGERS: [&str; 4] = ["smallint", "bigint", "int2", "int8"];
+    if column.kind != tursobench_core::ColumnKind::Plain {
+        let integer = INTEGERS
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(column.declared_type.trim()));
+        return if integer {
+            CellKind::Integer
+        } else {
+            CellKind::Text
+        };
+    }
     const AFFINITIES: [(&[&str], CellKind); 4] = [
         (&["INT"], CellKind::Integer),
         (&["CHAR", "CLOB", "TEXT"], CellKind::Text),
@@ -735,7 +747,29 @@ fn preview_text(field: &Field, mapping: Option<Mapping>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{CLIPBOARD_BYTES, CellKind, Field, MAX_CELLS, Sheet, Value, cell_value};
+    use super::{
+        CLIPBOARD_BYTES, CellKind, Field, MAX_CELLS, Sheet, Value, cell_value, declared_kind,
+    };
+    use tursobench_core::ColumnKind;
+    #[test]
+    fn a_custom_type_is_not_read_by_its_name() {
+        for (declared, kind, expected) in [
+            ("printcode", ColumnKind::Plain, CellKind::Integer),
+            ("printcode", ColumnKind::Ordered, CellKind::Text),
+            ("bigint", ColumnKind::Ordered, CellKind::Integer),
+        ] {
+            let column = tursobench_core::TableColumn {
+                name: "c".into(),
+                declared_type: declared.into(),
+                not_null: false,
+                default_sql: None,
+                kind,
+                primary_key: 0,
+                hidden: 0,
+            };
+            assert!(declared_kind(&column) == expected, "{declared} {kind:?}");
+        }
+    }
     #[test]
     fn clipboard_quotes_empty_null_unicode_and_line_endings() {
         let sheet = Sheet::parse("\"a\tb\"\t\"line\nλ\"\t\"a\"\"b\"\t\t\\N\t\"\\N\"\r\n").unwrap();

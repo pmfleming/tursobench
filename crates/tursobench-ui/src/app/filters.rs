@@ -3,7 +3,9 @@ use super::{
     results::{CellEditor, CellKind},
 };
 use eframe::egui;
-use tursobench_core::{Browse, Filter, FilterExpr, FilterOp, Table, Value};
+use tursobench_core::{
+    Browse, ColumnKind, Filter, FilterExpr, FilterOp, Table, TableColumn, Value,
+};
 use tursobench_db::Operation;
 
 /// Decode one SQL-quoted token, leaving its suffix for the grammar to validate.
@@ -46,7 +48,7 @@ fn filter_operator(rest: &str) -> Result<(FilterOp, &str), String> {
     .ok_or("Expected =, !=, <, >, <=, >=, contains, is null or is not null")?;
     Ok((op, rest[token.len()..].trim()))
 }
-fn filter_value(value: &str, op: FilterOp, declared_type: &str) -> Result<Value, String> {
+fn filter_value(value: &str, op: FilterOp, column: &TableColumn) -> Result<Value, String> {
     if op.unary() {
         return Ok(Value::Null);
     }
@@ -73,7 +75,11 @@ fn filter_value(value: &str, op: FilterOp, declared_type: &str) -> Result<Value,
     if op == FilterOp::Contains {
         return Ok(Value::Text(value.into()));
     }
-    let ty = declared_type.to_ascii_uppercase();
+    if column.kind == ColumnKind::Computed {
+        // Exact decimals, which a REAL would round.
+        return Ok(Value::Text(value.into()));
+    }
+    let ty = column.declared_type.to_ascii_uppercase();
     if ty.contains("INT") {
         return CellKind::Integer.parse(value);
     }
@@ -110,7 +116,7 @@ pub(super) fn parse_filter(input: &str, table: &Table) -> Result<Filter, String>
         .position(|c| c.name.eq_ignore_ascii_case(&name))
         .ok_or_else(|| format!("Unknown column: {name}"))?;
     let (op, raw) = filter_operator(rest.trim())?;
-    let value = filter_value(raw, op, &table.columns[column].declared_type)?;
+    let value = filter_value(raw, op, &table.columns[column])?;
     if op == FilterOp::Contains && !matches!(value, Value::Text(_)) {
         return Err("Contains requires text".into());
     }
@@ -663,6 +669,14 @@ mod tests {
         assert!(FilterChange::Add(large).apply(&original).is_err());
         assert_eq!(original.offset, 100);
         assert_eq!(original.filters[0].value, Value::Integer(1));
+    }
+    #[test]
+    fn decimals_keep_the_digits_typed() {
+        let mut table = sample();
+        table.columns[1].declared_type = "numeric(18,2)".into();
+        table.columns[1].kind = tursobench_core::ColumnKind::Computed;
+        let filter = super::parse_filter("n < 900719925474099.11", &table).unwrap();
+        assert_eq!(filter.value, Value::Text("900719925474099.11".into()));
     }
     fn sample() -> Table {
         Table {
