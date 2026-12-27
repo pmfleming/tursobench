@@ -3,7 +3,7 @@
 [← Back to the README](../README.md)
 
 A local-first **Turso-only** desktop database workbench, written in Rust with
-eframe/egui and pinned to **Turso 0.8.3**. Linux preview; not a multi-engine client.
+eframe/egui and pinned to **Turso 0.8.4**. Linux preview; not a multi-engine client.
 
 ## Run
 
@@ -54,7 +54,7 @@ works without a portal. No database is created by Open. For a disposable sample:
 python3 tests/fixtures/generate.py /tmp/tursobench-sample.db
 ```
 
-**Use trusted local files.** Compatible Turso 0.8.3 SDK applications can share WAL
+**Use trusted local files.** Compatible Turso 0.8.4 SDK applications can share WAL
 access on Linux when they enable experimental multiprocess WAL. Other writers
 are rejected through held file locks; no exclusive-use checkbox is required.
 When opening a file alone read-only, TursoBench reserves access and blocks writers

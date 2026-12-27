@@ -1,10 +1,10 @@
-# Turso 0.8.3 compatibility and safety
+# Turso 0.8.4 compatibility and safety
 
 ## Baseline and reproduction
 
 Run `nix-shell --run 'cargo run --locked -p engine-spike'` (or use Rust and
 Python 3 directly). The harness creates and deletes only disposable fixtures.
-No tursotui backend code is imported. `turso = "=0.8.3"`, default Cargo features
+No tursotui backend code is imported. `turso = "=0.8.4"`, default Cargo features
 OFF, `fts` explicitly ON, and `experimental_index_method(true)` enabled on every
 production database open, including read-only opens. Experimental multiprocess WAL
 is enabled for coordinated source sessions; a protected standalone read-only
@@ -51,7 +51,7 @@ Observed on Linux x86_64, Rust 1.95.0:
   DELETE journal to WAL before SQL execution; the access panel discloses this
   before opt-in and writable opening performs read-only schema preflight.
   Mode changes require clean close/reopen.
-- **Coordinated local access on Linux.** Compatible Turso 0.8.3 SDK peers must enable
+- **Coordinated local access on Linux.** Compatible Turso 0.8.4 SDK peers must enable
   experimental multiprocess WAL. Main-file OFD read locks reject legacy writers.
   Native coordination telemetry is verified; standalone read-only sessions reserve
   the legacy path against future writers using an exclusive coordination-file lock.
@@ -111,7 +111,7 @@ created empty.
 
 ## Schemas the engine refuses
 
-Turso 0.8.3 loads every table when it opens a database. A STORED generated column
+Turso 0.8.4 loads every table when it opens a database. A STORED generated column
 stops the whole file, including its other tables; the application says so and leaves
 the file unchanged.
 

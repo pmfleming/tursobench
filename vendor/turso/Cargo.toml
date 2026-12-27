@@ -12,7 +12,7 @@
 [package]
 edition = "2021"
 name = "turso"
-version = "0.8.3"
+version = "0.8.4"
 authors = ["the Turso authors"]
 build = false
 autolib = false
@@ -122,13 +122,13 @@ version = "0.1.41"
 version = "0.3.20"
 
 [dependencies.turso_core]
-version = "0.8.3"
+version = "0.8.4"
 
 [dependencies.turso_sdk_kit]
-version = "0.8.3"
+version = "0.8.4"
 
 [dependencies.turso_sync_sdk_kit]
-version = "0.8.3"
+version = "0.8.4"
 
 [dev-dependencies.anyhow]
 version = "1.0.98"

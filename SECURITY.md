@@ -31,7 +31,7 @@ security reporting process; mention the TursoBench impact in a private report he
 
 - Open trusted, local database files. Read-only is the default; write access
   requires explicit opt-in. Linux OFD admission locks reject legacy writers;
-  compatible Turso 0.8.3 SDK peers can use experimental multiprocess WAL. Other
+  compatible Turso 0.8.4 SDK peers can use experimental multiprocess WAL. Other
   engines, lock-disabled clients and source/sidecar replacement remain unsupported.
   See [shared access](docs/shared-access.md) for the qualified protocol and limits.
 - Back up closed databases with all required WAL state before writes. Copying

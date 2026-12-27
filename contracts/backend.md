@@ -1,6 +1,6 @@
 # Backend service contract
 
-`core` owns values, identities and events; `db` owns Turso 0.8.3 and its matching
+`core` owns values, identities and events; `db` owns Turso 0.8.4 and its matching
 parser. A session uses a dedicated named worker and current-thread Tokio runtime.
 The GUI holds no engine handles. Persistent editor and browse connections are
 serialized; generated edits and imports use fresh configured connections. Browse
@@ -10,7 +10,7 @@ reads see committed state, independently of the editor's manual transaction.
 
 Open accepts existing, nonempty regular UTF-8 paths. Canonicalization and engine
 calls run on the worker. Read-only is the default and engine-enforced. Linux OFD
-admission locks reject legacy writers. Compatible Turso 0.8.3 SDK peers share
+admission locks reject legacy writers. Compatible Turso 0.8.4 SDK peers share
 native multiprocess WAL; engine telemetry must confirm coordination. Standalone
 read-only sessions retain an exclusive coordination reservation to block future
 writers. A writable `-tshm` sidecar is required; hard-linked files are rejected.

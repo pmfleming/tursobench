@@ -20,7 +20,7 @@ impl DatabaseKind {
     pub fn explanation(self) -> &'static str {
         match self {
             Self::LikelyTurso => {
-                "The header matches Turso 0.8.3's default writer signature. This is a heuristic; SQLite and Turso share a file format, and another writer can change the header."
+                "The header matches Turso 0.8.4's default writer signature. This is a heuristic; SQLite and Turso share a file format, and another writer can change the header."
             }
             Self::LikelySqlite => {
                 "The header has a SQLite writer version with a matching change counter. This suggests SQLite, but does not prove which engine created or can open the file."
@@ -43,7 +43,7 @@ impl DatabaseKind {
         let counter = number(24);
         let valid_for = number(92);
         let writer = number(96);
-        // Pinned turso_core 0.8.3's DatabaseHeader::default sets BOTH fields
+        // Pinned turso_core 0.8.4's DatabaseHeader::default sets BOTH fields
         // to 3047000, independently of its change counter (initially 1).
         // A writer version of 3047000 alone also describes SQLite 3.47.0.
         if writer == 3_047_000

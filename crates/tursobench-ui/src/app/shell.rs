@@ -453,7 +453,7 @@ impl App {
         if self.database.session.is_some()
             && icons::access_button(ui, self.database.writable, None)
                 .on_hover_text(format!(
-                    "Turso 0.8.3 · {} · click to close cleanly and change access",
+                    "Turso 0.8.4 · {} · click to close cleanly and change access",
                     self.database
                         .coordination
                         .filter(|_| self.database.ready)

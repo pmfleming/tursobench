@@ -35,7 +35,7 @@ fn main() -> eframe::Result {
         eframe::icon_data::from_png_bytes(include_bytes!("../../../packaging/tursobench.png"))
             .expect("the bundled TursoBench icon must be a valid PNG");
     eframe::run_native(
-        "TursoBench — Turso 0.8.3 preview",
+        "TursoBench — Turso 0.8.4 preview",
         // eframe >= 0.37 uses nonblocking Glow swaps and compositor frame callbacks
         // on Wayland, so hidden workspaces keep dispatching desktop ping replies.
         // Retain upstream pacing; disabling VSync alone can cause uncapped rendering.

@@ -12,7 +12,7 @@ cmp README.md "$work/installed/share/doc/tursobench/README.md"
 cmp docs/review-remediation.md "$work/installed/share/doc/tursobench/docs/review-remediation.md"
 test -f "$work/installed/share/applications/tursobench.desktop"
 test -f "$work/installed/share/icons/hicolor/512x512/apps/tursobench.png"
-test -f "$work/installed/share/doc/tursobench/third-party/texts/turso-0.8.3/0-LICENSE.md"
+test -f "$work/installed/share/doc/tursobench/third-party/texts/turso-0.8.4/0-LICENSE.md"
 cmp vendor/turso/PATCH.md "$work/installed/share/doc/tursobench/third-party/turso/PATCH.md"
 TURSOBENCH_BINARY="$work/installed/bin/tursobench" bash scripts/desktop-smoke.sh
 TURSOBENCH_CLI="$work/installed/bin/tursobench-cli" bash scripts/cli-smoke.sh

@@ -109,7 +109,7 @@ async fn foreign_keys(c: &Connection, name: &str) -> Result<Vec<ForeignKey>, Fai
             on_delete: text(&row, 6)?,
         };
         let (_, parts) = keys.entry(id).or_insert((key, Parts::new()));
-        // Turso 0.8.3 reports an empty string, not NULL, for an implicit parent PK.
+        // Turso 0.8.4 reports an empty string, not NULL, for an implicit parent PK.
         let target = match row.get(4) {
             Some(Value::Text(s)) if !s.is_empty() => Some(s.clone()),
             _ => None,

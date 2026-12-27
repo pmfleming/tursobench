@@ -107,7 +107,7 @@ pub fn clipboard(
     String::from_utf8(writer.0).map_err(|e| e.to_string())
 }
 fn header(scope: &str, columns: &[Column], count: usize) -> Json {
-    json!({"record":"header", "format":"tursobench-typed-jsonl", "version":1, "engine":"turso-0.8.3", "scope":scope, "rows_expected":count, "columns":columns.iter().map(|c| json!({"name":c.name,"declared_type":c.declared_type})).collect::<Vec<_>>()})
+    json!({"record":"header", "format":"tursobench-typed-jsonl", "version":1, "engine":"turso-0.8.4", "scope":scope, "rows_expected":count, "columns":columns.iter().map(|c| json!({"name":c.name,"declared_type":c.declared_type})).collect::<Vec<_>>()})
 }
 pub fn render(
     w: &mut impl Write,

@@ -15,10 +15,10 @@ tursobench-blob = { path = "crates/tursobench-blob" }
 tursobench-db = { path = "crates/tursobench-db" }
 tursobench-assistant = { path = "crates/tursobench-assistant" }
 tursobench-cli = { path = "crates/tursobench-cli" }
-turso_parser = "=0.8.3"
-turso_core = { version = "=0.8.3", default-features = false }
+turso_parser = "=0.8.4"
+turso_core = { version = "=0.8.4", default-features = false }
 eframe = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow"] }
-turso = { version = "=0.8.3", default-features = false, features = ["fts"] }
+turso = { version = "=0.8.4", default-features = false, features = ["fts"] }
 tokio = { version = "1", features = ["rt", "time", "macros"] }
 tempfile = "3"
 serde = { version = "1", features = ["derive"] }
@@ -27,7 +27,7 @@ serde_json = "1"
 [patch.crates-io]
 # Expose existing SDK interrupt/deadline methods without changing engine version.
 turso = { path = "vendor/turso" }
-# Turso 0.8.3 does not compile on Rust 1.100 or later without an upstream fix.
+# Turso 0.8.4 does not compile on Rust 1.100 or later without an upstream fix.
 turso_core = { path = "vendor/turso_core" }
 # Turso's Tantivy dependency otherwise constrains zstd to a vulnerable 0.13 release.
 tantivy-sstable = { path = "vendor/tantivy-sstable" }

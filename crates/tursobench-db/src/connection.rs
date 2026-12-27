@@ -230,7 +230,7 @@ fn explain(failure: &mut Failure) {
         return;
     };
     failure.message = format!(
-        "This database contains {object}. Turso 0.8.3 cannot open a database with one, even to \
+        "This database contains {object}. Turso 0.8.4 cannot open a database with one, even to \
          read its other tables. The file was not changed; remove the object from a copy with \
          SQLite to read the rest here. ({})",
         failure.message

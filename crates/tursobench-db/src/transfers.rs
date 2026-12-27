@@ -195,7 +195,7 @@ async fn stream(
     };
     line(
         &mut writer,
-        &json!({"record":"header","format":"tursobench-typed-jsonl","version":2,"engine":"turso-0.8.3","scope":scope,"rows_expected":null,"columns":columns.iter().map(|c|json!({"name":c.name,"declared_type":c.declared_type})).collect::<Vec<_>>()}),
+        &json!({"record":"header","format":"tursobench-typed-jsonl","version":2,"engine":"turso-0.8.4","scope":scope,"rows_expected":null,"columns":columns.iter().map(|c|json!({"name":c.name,"declared_type":c.declared_type})).collect::<Vec<_>>()}),
     )?;
     let stoppable = sql::stop(text) == crate::Stop::OnDiscard;
     let mut rows = stmt.query(params).await.map_err(failure)?;

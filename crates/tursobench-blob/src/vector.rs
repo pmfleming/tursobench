@@ -1,4 +1,4 @@
-//! Vectors in Turso's layouts (`turso_core` 0.8.3, `vector/vector_types.rs`).
+//! Vectors in Turso's layouts (`turso_core` 0.8.4, `vector/vector_types.rs`).
 //!
 //! An even-length blob is float32 with no type byte. An odd-length blob ends
 //! in its type: 1 float32, 2 float64, 3 one-bit, 4 eight-bit, 9 sparse.

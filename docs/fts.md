@@ -1,6 +1,6 @@
 # Native Turso FTS and local-project validation
 
-TursoBench enables `turso = { version = "=0.8.3", default-features = false,
+TursoBench enables `turso = { version = "=0.8.4", default-features = false,
 features = ["fts"] }` and `Builder::experimental_index_method(true)`. Both
 read-only and read/write opens use this configuration. All managed connections,
 including dedicated edit commits, belong to that configured database handle.

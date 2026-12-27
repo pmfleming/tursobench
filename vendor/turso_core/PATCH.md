@@ -1,8 +1,8 @@
-# Turso 0.8.3 engine build patch
+# Turso 0.8.4 engine build patch
 
-Source: published turso_core 0.8.3 crate, https://static.crates.io/crates/turso_core/turso_core-0.8.3.crate
-SHA-256: 810ee7b139fd6aa9304cb2fa278c1be0bb964c92457e2a24c1d384196ce5e217
-Upstream revision: 607bff9fd0e547a25a97b3bf06e83bcc5d99d53c
+Source: published turso_core 0.8.4 crate, https://static.crates.io/crates/turso_core/turso_core-0.8.4.crate
+SHA-256: 3786ce9ed03037eb79100e9927779b6dd004c26193ea4a6e075845f95a68191f
+Upstream revision: 72eafab83fee6ad5876657c5861b1fc9e5a39ec1
 
 Rust 1.100 stabilized `Vec::new_in`, which takes precedence over the engine's
 own trait method of the same name and stopped the crate from compiling. One call

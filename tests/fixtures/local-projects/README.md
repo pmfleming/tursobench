@@ -6,7 +6,7 @@ These are exact SQL schema constants captured from local scratchpad, bar-daemon
 working-tree modification flags, schema hashes and corresponding MIT notices.
 
 `crates/tursobench-db/tests/common/local_fixtures.rs` creates fresh disposable Turso
-0.8.3 databases and inserts synthetic data for tests and the manual fixture example.
+0.8.4 databases and inserts synthetic data for tests and the manual fixture example.
 No live stores, clipboard content or private session data are read. Application
 payloads satisfy database types/constraints, not necessarily application-level
 serialization/semantic contracts; do not restore these fixtures into those apps.

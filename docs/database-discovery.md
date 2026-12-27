@@ -138,7 +138,7 @@ for classification evidence, file size and Forget. Header classifications are no
 cached; only successful-open history restores the checked Turso mark. The
 SQLite-format header is shared by Turso and SQLite.
 
-Classification uses the existing 100-byte header read. Turso 0.8.3 initializes
+Classification uses the existing 100-byte header read. Turso 0.8.4 initializes
 the writer version and version-valid-for fields to 3047000, with a change counter
 of 1, WAL read/write versions and schema format 4. This combination suggests
 Turso. A SQLite 3.x writer version with a version-valid-for field matching the
@@ -176,7 +176,7 @@ privacy](data-formats.md).
 
 Unit tests use temporary roots and synthetic files, including budgets, ignored
 directories, depth limits, permissions, mount boundaries, symlinks, hard links,
-sidecars, native paths, cancellation and channel backpressure. A real Turso 0.8.3
+sidecars, native paths, cancellation and channel backpressure. A real Turso 0.8.4
 fixture is checked byte-for-byte, including sidecars, before and after discovery.
 Headless egui tests exercise filtering, native search-cursor retention, arrow-key
 and page navigation, scrolling, the Browse button in the **Open database** section,

@@ -502,157 +502,157 @@
       "url": "https://raw.githubusercontent.com/quickwit-oss/tantivy/9e63fc508153ef770f9ff980c8fa2f11e8e2e6db/LICENSE"
     }
   ],
-  "turso-0.8.3": [
+  "turso-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_core-0.8.3": [
+  "turso_core-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_ext-0.8.3": [
+  "turso_ext-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_macros-0.8.3": [
+  "turso_macros-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_parser-0.8.3": [
+  "turso_parser-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_sdk_kit-0.8.3": [
+  "turso_sdk_kit-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_sdk_kit_macros-0.8.3": [
+  "turso_sdk_kit_macros-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_sync_engine-0.8.3": [
+  "turso_sync_engine-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ],
-  "turso_sync_sdk_kit-0.8.3": [
+  "turso_sync_sdk_kit-0.8.4": [
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/LICENSE.md",
+      "file": "tursodatabase--turso-72eafab83fee/LICENSE.md",
       "sha256": "b646f9ee8bcaf87e8de75153b9df7a2861c7ac445c87e741768b3c2bccf47bc5",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/LICENSE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/LICENSE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/NOTICE.md",
+      "file": "tursodatabase--turso-72eafab83fee/NOTICE.md",
       "sha256": "efbb757e38448cca646247fd07a4201735533acad9aa1e92184821c02fff9e94",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/NOTICE.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/NOTICE.md"
     },
     {
-      "file": "tursodatabase--turso-607bff9fd0e5/licenses/postgres-license.md",
+      "file": "tursodatabase--turso-72eafab83fee/licenses/postgres-license.md",
       "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd",
-      "url": "https://raw.githubusercontent.com/tursodatabase/turso/607bff9fd0e547a25a97b3bf06e83bcc5d99d53c/licenses/postgres-license.md"
+      "url": "https://raw.githubusercontent.com/tursodatabase/turso/72eafab83fee6ad5876657c5861b1fc9e5a39ec1/licenses/postgres-license.md"
     }
   ]
 }

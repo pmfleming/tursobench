@@ -2,7 +2,7 @@
 
 ## Turso Rust wrapper
 
-`turso/` contains the published **0.8.3** Rust wrapper with two public forwarding
+`turso/` contains the published **0.8.4** Rust wrapper with two public forwarding
 methods for existing SDK interruption and statement deadlines. The engine is
 unchanged. Source archive hash, upstream revision, scope and MIT license provenance
 are recorded in [turso/PATCH.md](turso/PATCH.md). Remove this patch when an allowed
@@ -10,7 +10,7 @@ upstream wrapper exposes equivalent APIs and passes the compatibility suite.
 
 ## Turso engine
 
-`turso_core/` contains the published **0.8.3** engine with the one-line upstream
+`turso_core/` contains the published **0.8.4** engine with the one-line upstream
 fix it needs to compile on Rust 1.100 or later, and without its build-time git
 lookup. Source archive hash, upstream revision and scope are recorded in
 [turso_core/PATCH.md](turso_core/PATCH.md). Remove this patch when the pinned
@@ -19,7 +19,7 @@ engine version includes the fix.
 ## FTS compression dependency
 
 `tantivy-sstable/` contains the published `tantivy-sstable` **0.7.0** crate's
-unchanged Rust sources, tests and benchmarks. It is used by Turso 0.8.3's
+unchanged Rust sources, tests and benchmarks. It is used by Turso 0.8.4's
 Tantivy 0.26.2 dependency. Source archive:
 
 - https://static.crates.io/crates/tantivy-sstable/tantivy-sstable-0.7.0.crate

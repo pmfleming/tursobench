@@ -420,3 +420,29 @@ fn a_database_the_engine_loads_in_part_is_read_only_and_says_why() {
     h.close();
     assert!(before.unchanged());
 }
+
+/// Turso 0.8.3 left orphans, and could undo half of a failed statement.
+#[test]
+fn deletes_cascade_within_a_table_and_failed_updates_change_nothing() {
+    let (_dir, path) = common::database(
+        "tree.db",
+        &[
+            "CREATE TABLE tree(id INTEGER PRIMARY KEY, up INTEGER REFERENCES tree(id) ON DELETE CASCADE)",
+            "INSERT INTO tree VALUES(1,NULL),(2,1),(3,2),(4,3),(9,NULL)",
+            "CREATE TABLE n(id INTEGER PRIMARY KEY)",
+            "INSERT INTO n VALUES(1),(2),(5),(15)",
+        ],
+    );
+    let mut h = Client::open(&path, Access::ReadWrite);
+    h.sql("DELETE FROM tree WHERE id = 1");
+    let left = h.sql("SELECT id FROM tree").rows;
+    assert_eq!(left, [[Value::Integer(9)]]);
+
+    h.sql("BEGIN");
+    let failed = h.failure("UPDATE n SET id = id + 10");
+    assert!(failed.is_some(), "5 becomes 15, which exists");
+    h.sql("COMMIT");
+    let kept = h.sql("SELECT id FROM n ORDER BY id").rows;
+    assert_eq!(kept, [1, 2, 5, 15].map(|id| [Value::Integer(id)]));
+    h.close();
+}

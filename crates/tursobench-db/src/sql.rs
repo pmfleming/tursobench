@@ -581,7 +581,7 @@ pub fn checked_real_literal(n: f64) -> Result<String, Failure> {
         }
     }
     Err(Failure::input(
-        "Turso 0.8.3 cannot reload this real literal exactly; use typed JSON/JSONL",
+        "Turso 0.8.4 cannot reload this real literal exactly; use typed JSON/JSONL",
     ))
 }
 
