@@ -73,7 +73,9 @@ fn relay_process_answers_each_request_on_the_app_socket() {
     let mut child = relay(&launch, |c| {
         c.env_clear()
             .env("PATH", "/usr/bin:/bin")
-            .envs(launch.env.iter().cloned());
+            .envs(launch.env.iter().cloned())
+            // Coverage runs would otherwise write their profile beside the source.
+            .envs(std::env::var_os("LLVM_PROFILE_FILE").map(|file| ("LLVM_PROFILE_FILE", file)));
     });
     let mut stdin = child.stdin.take().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();

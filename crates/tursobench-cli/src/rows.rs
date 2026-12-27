@@ -525,7 +525,7 @@ pub(crate) fn profile(invocation: &Invocation, target: &dyn Target, report: Repo
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{FilterExpr, FilterOp, Table, Value, condition};
     use tursobench_core::TableColumn;
     fn table() -> Table {
         let column = |name: &str| TableColumn {

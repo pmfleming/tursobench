@@ -62,6 +62,7 @@ fn decision(store: &Store, id: i64, wait: Duration) -> Result<Approval, Failure>
 }
 
 /// Everything a write needs from the run flow.
+#[derive(Clone, Copy)]
 pub(crate) struct Write<'a> {
     pub invocation: &'a Invocation,
     pub database: &'a str,
@@ -82,10 +83,10 @@ pub(crate) fn run(write: Write, report: Report) -> Report {
         store,
         caller,
         context,
-        settings,
         timeout,
         arguments,
         parameters,
+        ..
     } = write;
     // How long to wait, how long the request lives, and the request to resume.
     let timing = || -> Result<(Duration, Duration, Option<i64>), Usage> {
@@ -202,9 +203,7 @@ pub(crate) fn run(write: Write, report: Report) -> Report {
         .flatten();
     let ran = match attachment.and_then(|a| a.run_approved(invocation, context, timeout, id)) {
         Some(report) => report,
-        None => standalone(
-            invocation, context, store, id, &digest, settings, timeout, report,
-        ),
+        None => standalone(write, id, &digest, report),
     };
     let state = if ran.ok() { State::Done } else { State::Failed };
     let _ = store.finish(action, state, &ran.outcome);
@@ -217,34 +216,25 @@ fn with_exit(report: Report, exit: Exit, kind: ErrorKind, message: String) -> Re
     report
 }
 
-#[allow(clippy::too_many_arguments)]
-fn standalone(
-    invocation: &Invocation,
-    context: &Context,
-    store: &Store,
-    id: i64,
-    digest: &str,
-    settings: ConnectionSettings,
-    timeout: Duration,
-    report: Report,
-) -> Report {
-    match store.claim(id, digest) {
+/// Claims the approval and runs the write in a session of this process.
+fn standalone(write: Write, id: i64, digest: &str, report: Report) -> Report {
+    match write.store.claim(id, digest) {
         Ok(Claim::Claimed) => {}
         Ok(other) => return report.refused(format!("Approval #{id} cannot be used: {other:?}")),
         Err(e) => return report.failed(Failure::input(e)),
     }
-    let path = std::path::Path::new(&context.database);
-    let target = match Standalone::open(path, Access::ReadWrite, settings, timeout) {
+    let path = std::path::Path::new(&write.context.database);
+    let target = match Standalone::open(path, Access::ReadWrite, write.settings, write.timeout) {
         Ok(t) => t,
         Err(f) => return report.failed(f),
     };
-    let report = match writes::run_approved(invocation, &target, report.clone()) {
+    let report = match writes::run_approved(write.invocation, &target, report.clone()) {
         Ok(report) => report,
         Err(step) => step.into_report(report),
     };
     let mut report = report;
     if let Err(f) = target.close()
-        && invocation.command.name != "backup"
+        && write.invocation.command.name != "backup"
     {
         report
             .notes

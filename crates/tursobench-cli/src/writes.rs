@@ -589,7 +589,7 @@ pub fn summary(invocation: &Invocation) -> Json {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Invocation, changes, is_write, summary};
     fn line(words: &[&str]) -> Invocation {
         crate::args::parse(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>()).unwrap()
     }

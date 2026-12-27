@@ -136,7 +136,7 @@ pub fn from_typed(cell: &Json) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Value, from_typed, json, natural, typed};
     #[test]
     fn typed_cells_round_trip_every_kind() {
         for value in [

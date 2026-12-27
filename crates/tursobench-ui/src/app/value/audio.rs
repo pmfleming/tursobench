@@ -225,7 +225,7 @@ fn play(mut command: Command, bytes: &[u8], canceled: mpsc::Receiver<()>) -> Res
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::*;
+    use super::{Arc, Command, Duration, Run, Stdio, egui, mpsc, play};
     use std::{fs, time::Instant};
 
     #[test]

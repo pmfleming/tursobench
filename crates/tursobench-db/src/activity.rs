@@ -835,7 +835,9 @@ async fn open(path: &Path) -> Result<(Database, Connection), String> {
     Ok((db, c))
 }
 /// An exclusive lock on `<store>.lock`, held while the store opens.
-struct OpenLock(#[allow(dead_code)] std::fs::File);
+struct OpenLock {
+    _file: std::fs::File,
+}
 impl OpenLock {
     fn acquire(path: &Path) -> Result<Self, String> {
         let mut name = path.as_os_str().to_owned();
@@ -857,7 +859,7 @@ impl OpenLock {
                 return Err(std::io::Error::last_os_error().to_string());
             }
         }
-        Ok(Self(file))
+        Ok(Self { _file: file })
     }
 }
 /// Creates the store's folder for this user alone, or checks that it is.
@@ -1104,7 +1106,9 @@ fn approval(row: &turso::Row) -> Result<Approval, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Caller, Claim, Decider, Duration, NewAction, Outcome, Scrub, State, Store, process_start,
+    };
 
     fn caller(key: &str) -> Caller {
         let pid = std::process::id();
