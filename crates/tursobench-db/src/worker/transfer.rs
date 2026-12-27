@@ -23,8 +23,10 @@ pub(super) async fn publish_backup(
     source: &Path,
     settings: ConnectionSettings,
     cleanup: &Result<(), Failure>,
+    admission: &mut crate::access::Admission,
 ) {
-    let outcome = transfers::publish_backup(source, &destination, settings, cleanup).await;
+    let outcome =
+        transfers::publish_backup(source, &destination, settings, cleanup, admission).await;
     output.finish(request, EventKind::TransferFinished(outcome));
 }
 

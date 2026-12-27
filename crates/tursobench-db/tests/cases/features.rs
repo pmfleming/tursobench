@@ -2,8 +2,8 @@
 //! what the engine shows, and never store a value its schema forbids.
 use crate::common::{self, Client};
 use tursobench_core::{
-    Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Edit, EventKind, Filter, FilterExpr,
-    FilterOp, ImportFormat, ImportSpec, InputKind, Value,
+    Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Coordination, Edit, ErrorKind,
+    EventKind, Filter, FilterExpr, FilterOp, ImportFormat, ImportSpec, InputKind, Value,
 };
 use tursobench_db::Operation;
 
@@ -303,4 +303,84 @@ fn a_schema_the_engine_refuses_is_named_and_left_unchanged() {
         );
     }
     assert!(before.unchanged());
+}
+
+fn mvcc(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    let path = dir.path().join("mvcc.db");
+    common::block_on(async {
+        let db = turso::Builder::new_local(path.to_str().unwrap());
+        let c = db.build().await.unwrap().connect().unwrap();
+        for sql in [
+            "PRAGMA journal_mode = 'mvcc'",
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)",
+            "INSERT INTO t VALUES (1, 'a')",
+        ] {
+            let mut rows = c.query(sql, ()).await.unwrap();
+            while rows.next().await.unwrap().is_some() {}
+        }
+    });
+    path
+}
+#[test]
+fn an_mvcc_database_is_written_by_one_session_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = mvcc(&dir);
+    let before = common::Files::record(dir.path());
+    let mut h = Client::open(&path, Access::ReadOnly);
+    assert_eq!(h.count("t"), 1);
+    h.close();
+    assert!(before.unchanged());
+
+    let (session, event) = common::start(&path, Access::ReadWrite);
+    assert!(
+        matches!(event, EventKind::Opened(Coordination::Exclusive)),
+        "{event:?}"
+    );
+    common::close(&session);
+    let mut h = Client::open(&path, Access::ReadWrite);
+    common::committed(&h.update_first("t", vec![(1, text("b"))]), Some(1));
+    h.sql("BEGIN");
+    h.sql("INSERT INTO t VALUES (2, 'open')");
+    for access in [Access::ReadOnly, Access::ReadWrite] {
+        let (_second, event) = common::start(&path, access);
+        assert!(
+            matches!(&event, EventKind::Failed(f) if f.kind == ErrorKind::Busy),
+            "{event:?}"
+        );
+    }
+    h.sql("COMMIT");
+    assert!(h.failure("PRAGMA journal_mode = 'wal'").is_some());
+    h.close();
+
+    // Committed rows survive reopening, and a backup holds all of them.
+    let mut h = Client::open(&path, Access::ReadWrite);
+    assert_eq!(h.browse("t", 0).1.rows[0][1], text("b"));
+    h.sql("INSERT INTO t VALUES (3, 'last')");
+    let backup = dir.path().join("backup.db");
+    let saved = h
+        .run(Operation::BackupAndClose(backup.clone()))
+        .transfer
+        .unwrap();
+    assert!(saved.error.is_none(), "{}", saved.message);
+    h.close();
+    let mut copy = Client::open(&backup, Access::ReadOnly);
+    assert_eq!(copy.count("t"), 3);
+    intact(&mut copy);
+    copy.close();
+    // The engine would give this copy the original's log.
+    let namesake = dir.path().join("mvcc.sqlite");
+    std::fs::copy(&path, &namesake).unwrap();
+    let (_session, event) = common::start(&namesake, Access::ReadOnly);
+    assert!(
+        matches!(&event, EventKind::Failed(f) if f.message.contains("mvcc.db")),
+        "{event:?}"
+    );
+    // A reader keeps a writer out, and the refusal says why.
+    let reader = Client::open(&path, Access::ReadOnly);
+    let (_writer, event) = common::start(&path, Access::ReadWrite);
+    assert!(
+        matches!(&event, EventKind::Failed(f) if f.kind == ErrorKind::Busy),
+        "{event:?}"
+    );
+    reader.close();
 }

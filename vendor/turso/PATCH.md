@@ -7,6 +7,8 @@ Upstream revision: 607bff9fd0e547a25a97b3bf06e83bcc5d99d53c
 Public Connection::interrupt and Connection::query_timeout forward to methods
 already present in turso_sdk_kit 0.8.3. Database::is_multiprocess_wal_coordinated
 reads existing core telemetry so callers can reject read-only legacy fallback.
+Builder::no_lock passes the core's existing NoLock open flag, for a caller that
+holds its own exclusive lock on the file.
 No engine implementation,
 version, feature or file-format changes. The upstream MIT text is included in
 LICENSE.md from the repository's existing immutable license supplement. Registry

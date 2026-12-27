@@ -100,7 +100,7 @@ impl Watch {
     ) -> Result<Self, Failure> {
         let changes = match coordination {
             Coordination::SharedWal => Some(Changes::new(path, c).await?),
-            Coordination::ProtectedReadOnly => None,
+            Coordination::ProtectedReadOnly | Coordination::Exclusive => None,
         };
         Ok(Self {
             changes,
@@ -122,8 +122,8 @@ impl Watch {
             result => result,
         }
     }
-    /// Protected read-only sessions need no timer. Shared sessions wake only
-    /// for a command or the next external-change observation deadline.
+    /// Sessions that exclude every other writer need no timer. Shared sessions
+    /// wake only for a command or the next external-change observation deadline.
     pub(crate) fn receive<T>(&self, rx: &Receiver<T>) -> Result<T, RecvTimeoutError> {
         if self.changes.is_some() {
             rx.recv_timeout(INTERVAL.saturating_sub(self.observed.elapsed()))

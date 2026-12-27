@@ -36,8 +36,9 @@ Standalone read-only access reserves the file until closed; later compatible
 writers must wait or retry, and another TursoBench session reports Busy promptly.
 Some core/CLI clients probe an exclusive main-file lock and therefore refuse
 opening while TursoBench is connected, even with the experimental flag. Arbitrary
-SQLite clients, other engine versions, network filesystems and MVCC are not
-qualified. Hard-linked databases are rejected: two names can otherwise create
+SQLite clients, other engine versions and network filesystems are not qualified.
+MVCC databases cannot be shared: the engine has no protocol for it, so a writable
+session holds the file exclusively until it closes. Hard-linked databases are rejected: two names can otherwise create
 different WAL/coordination paths for the same inode. Do not rename or replace
 source/sidecar files while connected, or disable advisory locking in peers.
 

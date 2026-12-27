@@ -166,12 +166,17 @@ pub enum Coordination {
     SharedWal,
     /// Main-file reader lock and exclusive coordination reservation are held.
     ProtectedReadOnly,
+    /// An MVCC database open for writing. MVCC has no coordination between
+    /// processes, so the main file and the coordination sidecar are held
+    /// exclusively.
+    Exclusive,
 }
 impl Coordination {
     pub fn label(self) -> &'static str {
         match self {
             Self::SharedWal => "Shared WAL",
             Self::ProtectedReadOnly => "Read only · writers blocked",
+            Self::Exclusive => "MVCC · other apps blocked",
         }
     }
 }

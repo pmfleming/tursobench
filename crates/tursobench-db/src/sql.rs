@@ -483,7 +483,7 @@ pub(crate) fn validate_coordinated(sql: &str) -> Result<(), Failure> {
             typ: Some(TransactionType::Concurrent),
             ..
         })) => Err(Failure::input(
-            "Shared WAL uses serialized writers; BEGIN CONCURRENT is unavailable",
+            "BEGIN CONCURRENT is unavailable; a session writes one transaction at a time",
         )),
         _ => Ok(()),
     }

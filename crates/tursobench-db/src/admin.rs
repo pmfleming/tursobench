@@ -47,10 +47,8 @@ async fn setting(c: &Connection, pragma: &str) -> Value {
         .and_then(|v| v.ok_or_else(|| Failure::input("Unsupported / no value returned")));
     value.map_or_else(|e| Value::Text(format!("Unavailable: {e}")), from_engine)
 }
-fn file_size(path: &Path, suffix: &str) -> Value {
-    let mut file = path.as_os_str().to_os_string();
-    file.push(suffix);
-    match std::fs::metadata(Path::new(&file)) {
+fn file_size(file: &Path) -> Value {
+    match std::fs::metadata(file) {
         Ok(m) => Value::Integer(i64::try_from(m.len()).unwrap_or(i64::MAX)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Text("Not present".into()),
         Err(e) => Value::Text(e.to_string()),
@@ -102,12 +100,14 @@ pub(crate) async fn rows(
             rows.push(row(pragma, scope, setting(c, pragma).await));
         }
     }
-    for (label, suffix) in [
-        ("Main file bytes", ""),
-        ("WAL file bytes", "-wal"),
-        ("Coordination file bytes", "-tshm"),
+    let [wal, mvcc_log] = crate::access::logs(path);
+    for (label, file) in [
+        ("Main file bytes", path.into()),
+        ("WAL file bytes", wal),
+        ("MVCC log bytes", mvcc_log),
+        ("Coordination file bytes", crate::access::sidecar(path)),
     ] {
-        rows.push(row(label, "Filesystem snapshot", file_size(path, suffix)));
+        rows.push(row(label, "Filesystem snapshot", file_size(&file)));
     }
     Ok(rows)
 }

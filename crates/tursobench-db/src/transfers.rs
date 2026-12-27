@@ -297,26 +297,43 @@ async fn verify_integrity(
     }
     Ok(())
 }
+/// The write-ahead or MVCC log beside `path` that still holds data.
+fn pending_log(path: &Path) -> Result<Option<std::path::PathBuf>, Failure> {
+    for log in crate::access::logs(path) {
+        match std::fs::metadata(&log) {
+            Ok(m) if m.len() > 0 => return Ok(Some(log)),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(io(e)),
+            _ => {}
+        }
+    }
+    Ok(None)
+}
 async fn copy_closed(
     source: &Path,
     destination: &Path,
     settings: tursobench_core::ConnectionSettings,
 ) -> Result<(), Failure> {
-    let wal = source
-        .as_os_str()
-        .to_os_string()
-        .into_string()
-        .map_err(|_| Failure::input("Non-UTF8 source path"))?
-        + "-wal";
-    if Path::new(&wal).try_exists().map_err(io)? && std::fs::metadata(wal).map_err(io)?.len() > 0 {
-        return Err(Failure::input(
-            "Closed source still has WAL data; refusing a main-file-only backup",
-        ));
+    if let Some(log) = pending_log(source)? {
+        return Err(Failure::input(format!(
+            "Closed source still has data in {}; refusing a main-file-only backup",
+            log.display()
+        )));
+    }
+    if let Some(log) = pending_log(destination)? {
+        return Err(Failure::input(format!(
+            "{} belongs to another database and would be read as part of the backup; choose another name",
+            log.display()
+        )));
     }
     let mut temp = sibling_temp(destination).map_err(io)?;
     std::io::copy(&mut File::open(source).map_err(io)?, &mut temp).map_err(io)?;
     temp.as_file().sync_all().map_err(io)?;
-    verify_integrity(temp.path(), settings).await?;
+    let logs = crate::access::supply_logs(temp.path(), temp.as_file())?;
+    let verified = verify_integrity(temp.path(), settings).await;
+    for log in logs {
+        std::fs::remove_file(log).map_err(io)?;
+    }
+    verified?;
     temp.persist_noclobber(destination).map_err(io)?;
     Ok(())
 }
@@ -327,11 +344,12 @@ pub(crate) async fn publish_backup(
     destination: &Path,
     settings: tursobench_core::ConnectionSettings,
     cleanup: &Result<(), Failure>,
+    admission: &mut crate::access::Admission,
 ) -> TransferOutcome {
     let result = match cleanup {
-        Ok(()) => match crate::access::reserve(source) {
-            Ok(Some(_reservation)) => copy_closed(source, destination, settings).await,
-            Ok(None) => Err(Failure { kind: tursobench_core::ErrorKind::Busy, message: "Backup not published: another shared connection is still open. Close it and retry from a new session.".into() }),
+        Ok(()) => match admission.reserve(source) {
+            Ok(true) => copy_closed(source, destination, settings).await,
+            Ok(false) => Err(Failure { kind: tursobench_core::ErrorKind::Busy, message: "Backup not published: another shared connection is still open. Close it and retry from a new session.".into() }),
             Err(e) => Err(e),
         },
         Err(e) => Err(e.clone()),

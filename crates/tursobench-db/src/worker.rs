@@ -177,7 +177,7 @@ pub(super) async fn worker(
         db,
         editor,
         browse,
-        admission,
+        mut admission,
         ..
     } = engine;
     let editor_rollback = rollback(&editor).await;
@@ -186,7 +186,15 @@ pub(super) async fn worker(
     drop(editor);
     drop(db);
     if let Some(backup) = backup {
-        transfer::publish_backup(&output, backup, &source_path, settings, &cleanup).await;
+        transfer::publish_backup(
+            &output,
+            backup,
+            &source_path,
+            settings,
+            &cleanup,
+            &mut admission,
+        )
+        .await;
     }
     // Closed acknowledges that both native and admission locks are released;
     // a user may immediately reopen in another access mode after this event.

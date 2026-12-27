@@ -93,6 +93,21 @@ behaviours are worked around in generated SQL, and still apply to SQL you write:
 Arrays, structs and unions are shown as text the engine does not accept back, so
 their tables can be read but not edited.
 
+## MVCC databases
+
+The engine keeps MVCC commit order, log position and checkpoints inside one process
+and refuses to open an MVCC database with multiprocess WAL. A writable session
+therefore opens it without, holding an exclusive lock on the main file and on the
+coordination sidecar until it closes; another reader or writer makes it report Busy.
+The engine's own file lock is turned off for that open, because it is a process-owned
+POSIX lock that any other descriptor closing on the file would release.
+
+`BEGIN CONCURRENT` stays unavailable, and the journal mode cannot be changed. The
+engine names the MVCC log by replacing the file's extension with `db-log`, so two
+MVCC databases that differ only in extension would share one; the second is refused.
+Opened read-only, the engine needs both log files to exist, so a missing one is
+created empty.
+
 ## Schemas the engine refuses
 
 Turso 0.8.3 loads every table when it opens a database, so one object it cannot load

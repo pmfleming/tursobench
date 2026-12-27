@@ -81,6 +81,7 @@ not certify general latency or total process-memory limits.
   [shared access](shared-access.md) for setup, sidecar requirements and CLI limits.
   Writable opening may migrate DELETE journal mode to WAL. Backup requires a
   post-close exclusive coordination reservation and refuses a live-peer copy.
+  MVCC databases are never shared: a writable session holds the file exclusively.
   These local scenarios are not broad production multiprocess certification.
 - Engine deadlines are cooperative. Application budgets do not bound engine
   allocations, a complete incoming row, process memory or shutdown latency.

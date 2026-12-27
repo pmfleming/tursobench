@@ -233,6 +233,9 @@ async fn engine(
         .to_str()
         .ok_or_else(|| Failure::input("Non-UTF8 paths are not supported by Turso's builder"))?;
     let mut admission = Admission::acquire(&path)?;
+    // MVCC keeps its commit order, log position and checkpoints inside one
+    // process, so the engine refuses to share such a database.
+    let exclusive = admission.is_mvcc(&path)? && access == Access::ReadWrite;
     if access == Access::ReadWrite {
         // Validate compatibility before permitting the engine's writable-open side effects.
         let preflight = local(text, admission.reservation.is_none())
@@ -242,6 +245,10 @@ async fn engine(
             .map_err(failure)?;
         validate_schema(&preflight.connect().map_err(failure)?).await?;
         drop(preflight);
+    }
+    if exclusive {
+        admission.exclude(&path)?;
+    } else if access == Access::ReadWrite {
         // A writable open initializes/joins native coordination. The held
         // main-file lock excludes legacy writers across this transition.
         admission.reservation = None;
@@ -249,10 +256,13 @@ async fn engine(
     let shared = admission.reservation.is_none();
     let db = local(text, shared)
         .read_only(access == Access::ReadOnly)
+        .no_lock(exclusive)
         .build()
         .await
         .map_err(failure)?;
-    let coordination = if !shared {
+    let coordination = if exclusive {
+        Coordination::Exclusive
+    } else if !shared {
         Coordination::ProtectedReadOnly
     } else if db.is_multiprocess_wal_coordinated().map_err(failure)? {
         Coordination::SharedWal

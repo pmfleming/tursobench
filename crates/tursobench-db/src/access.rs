@@ -84,10 +84,54 @@ fn io_failure(e: std::io::Error) -> Failure {
     }
 }
 /// The coordination sidecar beside a database file.
-fn sidecar(path: &Path) -> std::path::PathBuf {
+pub(crate) fn sidecar(path: &Path) -> std::path::PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push("-tshm");
     name.into()
+}
+/// The write-ahead log and the MVCC log of a database file. The engine names
+/// the second by replacing the file's extension, not by adding to its name.
+pub(crate) fn logs(path: &Path) -> [std::path::PathBuf; 2] {
+    let mut wal = path.as_os_str().to_owned();
+    wal.push("-wal");
+    [wal.into(), path.with_extension("db-log")]
+}
+/// Whether a database header selects MVCC, which the engine decides from the
+/// main file alone.
+fn selects_mvcc(mut file: &File) -> Result<bool, Failure> {
+    use std::io::{Read, Seek, SeekFrom};
+    const READ_VERSION: u64 = 19;
+    const MVCC: u8 = 255;
+    let mut version = [0];
+    file.seek(SeekFrom::Start(READ_VERSION))
+        .and_then(|_| file.read_exact(&mut version))
+        .map_err(io_failure)?;
+    Ok(version == [MVCC])
+}
+/// Creates, empty, whichever log files an MVCC database lacks, and returns
+/// them. Opened read-only, the engine fails without its MVCC log and panics
+/// without its write-ahead log.
+pub(crate) fn supply_logs(path: &Path, main: &File) -> Result<Vec<std::path::PathBuf>, Failure> {
+    let mut supplied = Vec::new();
+    if !selects_mvcc(main)? {
+        return Ok(supplied);
+    }
+    let permissions = main.metadata().map_err(io_failure)?.permissions();
+    for log in logs(path) {
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&log)
+        {
+            Ok(file) => file
+                .set_permissions(permissions.clone())
+                .map_err(io_failure)?,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io_failure(e)),
+        }
+        supplied.push(log);
+    }
+    Ok(supplied)
 }
 /// Hard-link aliases would use different WAL and coordination paths.
 fn hard_linked(file: &File) -> Result<bool, Failure> {
@@ -295,6 +339,57 @@ pub(crate) fn reserve(path: &Path) -> Result<Option<HeldLock>, Failure> {
 }
 
 impl Admission {
+    /// Whether the locked file is an MVCC database, giving it the log files it lacks.
+    pub(crate) fn is_mvcc(&self, path: &Path) -> Result<bool, Failure> {
+        if !selects_mvcc(&self._main.0)? {
+            return Ok(false);
+        }
+        let namesake = path.with_extension("db");
+        if namesake != path
+            && File::open(&namesake).is_ok_and(|f| selects_mvcc(&f).unwrap_or(false))
+        {
+            return Err(Failure::input(format!(
+                "Turso would read this MVCC database with the log of {}, because it names both logs alike. Rename one of them.",
+                namesake.display()
+            )));
+        }
+        supply_logs(path, &self._main.0)?;
+        Ok(true)
+    }
+    /// Turns the shared main-file lock into an exclusive one, keeping the
+    /// sidecar reservation, so no other process can open the file at all.
+    pub(crate) fn exclude(&mut self, path: &Path) -> Result<(), Failure> {
+        let busy = |message: &str| Failure {
+            kind: ErrorKind::Busy,
+            message: message.into(),
+        };
+        if self.reservation.is_none() {
+            return Err(busy(
+                "An MVCC database can be written by one application at a time, and another has it open. Close that connection first.",
+            ));
+        }
+        // A write lock needs a writable descriptor, so the lock moves to a new
+        // one. The reservation keeps coordinated writers out in between, and
+        // the caller reads the file only after this returns.
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(io_failure)?;
+        flock(&self._main.0, libc::F_OFD_SETLK, libc::F_UNLCK, 0).map_err(io_failure)?;
+        self._main = lock(file, true)?.ok_or_else(|| {
+            busy("An MVCC database can be written by one application at a time, and another is reading it. Close that connection first.")
+        })?;
+        Ok(())
+    }
+    /// Holds the coordination sidecar exclusively, once the engine has closed.
+    /// False when another connection still shares the database.
+    pub(crate) fn reserve(&mut self, path: &Path) -> Result<bool, Failure> {
+        if self.reservation.is_none() {
+            self.reservation = reserve(path)?;
+        }
+        Ok(self.reservation.is_some())
+    }
     pub(crate) fn joined(&mut self) {
         self._lifetime = None;
     }
@@ -374,15 +469,11 @@ pub fn processes_using(path: &Path) -> ProcessUsage {
             time::{Duration, Instant},
         };
         let mut report = ProcessUsage::default();
-        let targets: HashSet<_> = ["", "-wal", "-tshm", "-log"]
+        let [wal, mvcc_log] = logs(path);
+        let targets: HashSet<_> = [path.into(), wal, mvcc_log, sidecar(path)]
             .into_iter()
-            .filter_map(|suffix| {
-                let mut p = path.as_os_str().to_owned();
-                p.push(suffix);
-                std::fs::metadata(std::path::PathBuf::from(p))
-                    .ok()
-                    .map(|m| (m.dev(), m.ino()))
-            })
+            .filter_map(|file| std::fs::metadata(file).ok())
+            .map(|m| (m.dev(), m.ino()))
             .collect();
         let processes = std::fs::read_dir("/proc");
         let (false, Ok(processes)) = (targets.is_empty(), processes) else {

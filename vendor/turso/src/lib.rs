@@ -167,6 +167,7 @@ pub type EncryptionOpts = turso_sdk_kit::rsapi::EncryptionOpts;
 pub struct Builder {
     path: String,
     read_only: bool,
+    no_lock: bool,
     enable_encryption: bool,
     enable_attach: bool,
     enable_custom_types: bool,
@@ -188,6 +189,7 @@ impl Builder {
         Self {
             path: path.to_string(),
             read_only: false,
+            no_lock: false,
             enable_encryption: false,
             enable_attach: false,
             enable_custom_types: false,
@@ -286,6 +288,13 @@ impl Builder {
         self
     }
 
+    /// Leave the main file unlocked. The caller must hold a lock that excludes
+    /// every other writer for as long as the database is open.
+    pub fn no_lock(mut self, no_lock: bool) -> Self {
+        self.no_lock = no_lock;
+        self
+    }
+
     fn build_features_string(&self) -> Option<String> {
         let mut features = Vec::new();
         if self.enable_encryption {
@@ -340,6 +349,8 @@ impl Builder {
                 page_codec: None,
                 open_flags: if self.read_only {
                     turso_core::OpenFlags::ReadOnly
+                } else if self.no_lock {
+                    turso_core::OpenFlags::default() | turso_core::OpenFlags::NoLock
                 } else {
                     turso_core::OpenFlags::default()
                 },

@@ -59,7 +59,9 @@ access on Linux when they enable experimental multiprocess WAL. Other writers
 are rejected through held file locks; no exclusive-use checkbox is required.
 When opening a file alone read-only, TursoBench reserves access and blocks writers
 until closed. The database and WAL contents stay unchanged; a `-tshm` coordination
-sidecar may be created, so the folder and sidecar must be writable. Application
+sidecar may be created, so the folder and sidecar must be writable. An MVCC database
+opened for writing is held exclusively: other applications cannot open it until you
+close it. Application
 detection is informational and can be incomplete. See [shared access](shared-access.md).
 
 Back up before trying writes. Do not copy only the main file of a live database.

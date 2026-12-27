@@ -14,6 +14,9 @@ admission locks reject legacy writers. Compatible Turso 0.8.3 SDK peers share
 native multiprocess WAL; engine telemetry must confirm coordination. Standalone
 read-only sessions retain an exclusive coordination reservation to block future
 writers. A writable `-tshm` sidecar is required; hard-linked files are rejected.
+MVCC databases have no coordination between processes: read-only sessions protect
+them like any other standalone file, and a writable session holds the main file
+and the reservation exclusively, so no other application can open it meanwhile.
 Trusted paths must not be swapped concurrently. Writable opening first performs
 read-only schema preflight and warns that opening may change the file (including
 possible DELETE-to-WAL journal migration). Read-only execution rejects ATTACH and VACUUM, including INTO.
