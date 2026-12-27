@@ -365,3 +365,35 @@ pub(crate) fn value(invocation: &Invocation, target: &dyn Target, mut report: Re
     report.data = data;
     Ok(report)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{decode, json};
+    #[test]
+    fn decoding_names_what_the_bytes_are() {
+        let gif = b"GIF89a\x02\0\x03\0\0\0\0,\0\0\0\0\x02\0\x03\0\0\x02\0;".to_vec();
+        for (bytes, text, expected) in [
+            (
+                b"{\"a\":1}".to_vec(),
+                true,
+                json!({"as": "json", "value": {"a": 1}}),
+            ),
+            (
+                b"abcdef".to_vec(),
+                true,
+                json!({"as": "text", "value": "abcd"}),
+            ),
+            (
+                gif,
+                false,
+                json!({"as": "image", "format": "GIF", "width": 2, "height": 3}),
+            ),
+        ] {
+            let decoded = decode(&bytes, text, 4).unwrap();
+            assert_eq!(decoded, expected);
+        }
+        let point = [vec![1, 1, 0, 0, 0], vec![0; 16]].concat();
+        assert_eq!(decode(&point, false, 4).unwrap()["as"], "geometry");
+        assert!(decode(&[], false, 4).unwrap_err().contains("empty"));
+    }
+}

@@ -232,3 +232,39 @@ pub fn completions(shell: &str) -> String {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{completions, overview, spec};
+    #[test]
+    fn the_overview_names_every_command_and_option() {
+        let text = overview();
+        for command in spec::COMMANDS {
+            assert!(text.contains(command.summary), "{}", command.name);
+        }
+        for option in spec::GLOBALS {
+            assert!(text.contains(option.help), "{}", option.name);
+        }
+    }
+    #[test]
+    fn completions_are_valid_and_name_every_command() {
+        for shell in ["bash", "zsh", "fish"] {
+            let script = completions(shell);
+            for command in spec::COMMANDS {
+                let word = command.name.split(' ').next().unwrap();
+                let listed = shell != "zsh" || !command.name.contains(' ');
+                assert!(!listed || script.contains(word), "{shell}: {word}");
+            }
+        }
+        let checked = std::process::Command::new("bash")
+            .args(["-n", "-c", &completions("bash")])
+            .output();
+        if let Ok(output) = checked {
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+}

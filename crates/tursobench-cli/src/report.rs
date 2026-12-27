@@ -377,7 +377,7 @@ fn rows(format: &str, grid: &Grid, out: &mut dyn Write) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Column, Exit, Failure, Grid, Report, Value, human, json};
     fn grid() -> Grid {
         Grid {
             columns: vec![
@@ -430,5 +430,20 @@ mod tests {
         assert_eq!(back.grid.unwrap().rows, grid().rows);
         assert_eq!(back.outcome.error.as_deref(), Some("nope"));
         assert_eq!(back.notes, ["cut"]);
+    }
+    #[test]
+    fn results_without_rows_read_as_lines() {
+        let read = |data| {
+            let mut out = vec![];
+            human(&data, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(read(json!(null)), "");
+        assert_eq!(read(json!("plain")), "plain\n");
+        assert_eq!(read(json!([1])), "[\n  1\n]\n");
+        assert_eq!(
+            read(json!({"id": 4, "caller": "agent", "state": null})),
+            "caller  agent\nid      4\nstate   —\n"
+        );
     }
 }
