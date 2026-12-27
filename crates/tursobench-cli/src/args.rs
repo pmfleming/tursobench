@@ -126,9 +126,8 @@ fn command(args: &[String]) -> Option<(&'static Command, usize)> {
 
 pub fn parse(args: &[String]) -> Result<Invocation, Usage> {
     let Some((command, used)) = command(args) else {
-        return match args.first() {
-            None => Ok(Invocation::new(spec::find("help").expect("help exists"))),
-            Some(a) if a == "--help" || a == "-h" => {
+        return match args.first().map(String::as_str) {
+            None | Some("--help" | "-h") => {
                 Ok(Invocation::new(spec::find("help").expect("help exists")))
             }
             Some(a) => Err(Usage(format!(
@@ -137,113 +136,114 @@ pub fn parse(args: &[String]) -> Result<Invocation, Usage> {
         };
     };
     let mut invocation = Invocation::new(command);
-    let positionals: Vec<&Arg> = command
-        .args
-        .iter()
-        .copied()
-        .filter(|a| a.positional)
-        .collect();
-    let mut next_positional = 0;
-    let mut rest = args[used..].iter();
-    let mut literal = false;
-    while let Some(word) = rest.next() {
-        if !literal && word == "--" {
-            literal = true;
-            continue;
-        }
-        if !literal && (word == "-h" || word == "--help") {
-            invocation.globals.insert("help".into(), vec![]);
-            continue;
-        }
-        if !literal && word.starts_with("--") {
-            let (name, inline) = match word[2..].split_once('=') {
-                Some((n, v)) => (n, Some(v.to_owned())),
-                None => (&word[2..], None),
-            };
-            let (arg, global) = match command
-                .args
-                .iter()
-                .copied()
-                .find(|a| a.name == name && !a.positional)
-            {
-                Some(a) => (a, false),
-                None => match spec::GLOBALS.iter().copied().find(|a| a.name == name) {
-                    Some(a) => (a, true),
-                    None => {
-                        return Err(Usage(format!(
-                            "`{}` takes no --{name}; see `tursobench-cli help {}`",
-                            command.name, command.name
-                        )));
-                    }
-                },
-            };
-            let value = if arg.kind == Kind::Flag {
-                if inline.is_some() {
-                    return Err(Usage(format!("--{name} takes no value")));
-                }
-                None
-            } else {
-                Some(match inline {
-                    Some(v) => v,
-                    None => rest
-                        .next()
-                        .cloned()
-                        .ok_or_else(|| Usage(format!("--{name} needs a value")))?,
-                })
-            };
-            let target = if global {
-                &mut invocation.globals
-            } else {
-                &mut invocation.values
-            };
-            let values = target.entry(name.to_owned()).or_default();
-            if !values.is_empty() && !arg.repeat {
-                return Err(Usage(format!("--{name} was given twice")));
-            }
-            if let Some(value) = value {
-                values.push(value);
-            }
-            continue;
-        }
-        let Some(arg) = positionals.get(next_positional) else {
-            return Err(Usage(format!(
-                "Unexpected argument `{word}`; usage: {}",
-                command.usage()
-            )));
-        };
-        invocation
-            .values
-            .insert(arg.name.into(), vec![word.clone()]);
-        next_positional += 1;
-    }
-    if invocation.flag("help") {
-        return Ok(invocation);
-    }
-    for arg in command.args.iter().chain(spec::GLOBALS.iter()) {
-        let global = !command.args.iter().any(|a| std::ptr::eq(*a, *arg));
-        let target = if global {
-            &mut invocation.globals
-        } else {
-            &mut invocation.values
-        };
-        let Some(values) = target.get_mut(arg.name) else {
-            if arg.required {
-                return Err(Usage(format!(
-                    "Missing {}; usage: {}",
-                    arg.usage(),
-                    command.usage()
-                )));
-            }
-            continue;
-        };
-        for value in values.iter_mut() {
-            *value = checked(arg, std::mem::take(value))?;
-        }
-    }
-    if invocation.given("params") && invocation.given("param") {
-        return Err(Usage("Use --params or --param, not both".into()));
+    invocation.read(args[used..].iter())?;
+    if !invocation.flag("help") {
+        invocation.check()?;
     }
     Ok(invocation)
+}
+
+impl Invocation {
+    /// Takes the words after the command's name; `--` makes the rest positional.
+    fn read<'a>(&mut self, mut words: impl Iterator<Item = &'a String>) -> Result<(), Usage> {
+        let mut positionals = self.command.args.iter().filter(|a| a.positional);
+        let mut literal = false;
+        while let Some(word) = words.next() {
+            match word.as_str() {
+                "--" if !literal => literal = true,
+                "-h" | "--help" if !literal => {
+                    self.globals.insert("help".into(), vec![]);
+                }
+                option if !literal && option.starts_with("--") => {
+                    self.option(&option[2..], &mut words)?;
+                }
+                _ => {
+                    let arg = positionals.next().ok_or_else(|| {
+                        Usage(format!(
+                            "Unexpected argument `{word}`; usage: {}",
+                            self.command.usage()
+                        ))
+                    })?;
+                    self.values.insert(arg.name.into(), vec![word.clone()]);
+                }
+            }
+        }
+        Ok(())
+    }
+    /// Takes `name` or `name=value`, with its value from `words` if it needs one.
+    fn option<'a>(
+        &mut self,
+        option: &str,
+        words: &mut impl Iterator<Item = &'a String>,
+    ) -> Result<(), Usage> {
+        let (name, inline) = match option.split_once('=') {
+            Some((name, value)) => (name, Some(value.to_owned())),
+            None => (option, None),
+        };
+        let own = self
+            .command
+            .args
+            .iter()
+            .find(|a| a.name == name && !a.positional);
+        let (arg, target) = match own {
+            Some(arg) => (arg, &mut self.values),
+            None => match spec::GLOBALS.iter().find(|a| a.name == name) {
+                Some(arg) => (arg, &mut self.globals),
+                None => {
+                    return Err(Usage(format!(
+                        "`{0}` takes no --{name}; see `tursobench-cli help {0}`",
+                        self.command.name
+                    )));
+                }
+            },
+        };
+        let value = match (arg.kind == Kind::Flag, inline) {
+            (true, Some(_)) => return Err(Usage(format!("--{name} takes no value"))),
+            (true, None) => None,
+            (false, Some(value)) => Some(value),
+            (false, None) => Some(
+                words
+                    .next()
+                    .cloned()
+                    .ok_or_else(|| Usage(format!("--{name} needs a value")))?,
+            ),
+        };
+        let values = target.entry(name.to_owned()).or_default();
+        if !values.is_empty() && !arg.repeat {
+            return Err(Usage(format!("--{name} was given twice")));
+        }
+        values.extend(value);
+        Ok(())
+    }
+    /// Checks every value against its argument, and that none is missing.
+    fn check(&mut self) -> Result<(), Usage> {
+        for (args, given) in [
+            (self.command.args, &mut self.values),
+            (spec::GLOBALS, &mut self.globals),
+        ] {
+            for arg in args {
+                match given.get_mut(arg.name) {
+                    Some(values) => {
+                        for value in values {
+                            *value = checked(arg, std::mem::take(value))?;
+                        }
+                    }
+                    None if arg.required => {
+                        return Err(Usage(format!(
+                            "Missing {}; usage: {}",
+                            arg.usage(),
+                            self.command.usage()
+                        )));
+                    }
+                    None => {}
+                }
+            }
+        }
+        if self.given("params") && self.given("param") {
+            return Err(Usage("Use --params or --param, not both".into()));
+        }
+        Ok(())
+    }
 }
 
 /// A value that suits its argument's kind, with paths made absolute and
