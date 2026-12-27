@@ -4,13 +4,13 @@ use crate::{
     args::{Invocation, Usage},
     cells,
     report::{Exit, Grid, Report},
-    target::Target,
+    target::{Target, unexpected},
 };
 use serde_json::{Value as Json, json};
 use tursobench_core::{
     Bindings, Budget, Column, Completion, Delivery, ErrorKind, EventKind, Failure, Value,
 };
-use tursobench_db::{Diagnostic, Operation, sql};
+use tursobench_db::{Diagnostic, Operation, assistant::described, sql};
 
 /// What a command knows besides its arguments.
 #[derive(Clone, Debug)]
@@ -350,20 +350,14 @@ fn tables(invocation: &Invocation, target: &dyn Target, mut report: Report) -> O
         "count": objects.len(),
     });
     let text = |s: &Option<String>| s.clone().map_or(Value::Null, Value::Text);
-    report.grid = Some(Grid {
-        columns: ["type", "name", "table", "ddl"]
-            .map(|n| Column {
-                name: n.into(),
-                declared_type: None,
-            })
-            .to_vec(),
-        rows: objects
+    report.grid = Some(Grid::of(
+        &["type", "name", "table", "ddl"],
+        objects
             .iter()
             .map(|o| o.iter().map(text).collect())
             .collect(),
-        table: None,
-        scope: "schema-objects".into(),
-    });
+        "schema-objects",
+    ));
     report.outcome.rows = Some(objects.len() as u64);
     Ok(report)
 }
@@ -373,51 +367,24 @@ fn describe(invocation: &Invocation, target: &dyn Target, mut report: Report) ->
     let events = target.call(Operation::Inspect(name.clone()))?;
     let inspection = match events.into_iter().last() {
         Some(EventKind::Inspection(i)) => i,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     let ddl = single(target, Operation::Definition(name))?.and_then(|v| text_cell(&v));
     let table = &inspection.table;
-    report.data = json!({
-        "name": table.name,
-        "kind": if table.is_table { "table" } else { "view" },
-        "has_rowid": table.has_rowid,
-        "editable": table.editable(),
-        "columns": table.columns.iter().map(|c| json!({
-            "name": c.name,
-            "type": c.declared_type,
-            "not_null": c.not_null,
-            "primary_key_position": c.primary_key,
-            "default": c.default_sql,
-            "hidden": c.hidden != 0,
-            "generated": c.generated(),
-        })).collect::<Vec<_>>(),
-        "indexes": inspection.indexes.iter().map(|i| json!({
-            "name": i.name, "unique": i.unique, "partial": i.partial, "columns": i.columns,
-        })).collect::<Vec<_>>(),
-        "foreign_keys": inspection.foreign_keys.iter().map(|k| json!({
-            "references": k.target,
-            "columns": k.columns.iter().map(|(from, to)| json!({"from": from, "to": to})).collect::<Vec<_>>(),
-            "on_update": k.on_update,
-            "on_delete": k.on_delete,
-        })).collect::<Vec<_>>(),
-        "ddl": ddl,
-    });
-    report.grid = Some(Grid {
-        columns: [
+    report.data = described(&inspection);
+    report.data["has_rowid"] = json!(table.has_rowid);
+    report.data["editable"] = json!(table.editable());
+    report.data["ddl"] = json!(ddl);
+    report.grid = Some(Grid::of(
+        &[
             "column",
             "type",
             "not_null",
             "primary_key",
             "default",
             "hidden",
-        ]
-        .map(|n| Column {
-            name: n.into(),
-            declared_type: None,
-        })
-        .to_vec(),
-        rows: table
+        ],
+        table
             .columns
             .iter()
             .map(|c| {
@@ -431,8 +398,7 @@ fn describe(invocation: &Invocation, target: &dyn Target, mut report: Report) ->
                 ]
             })
             .collect(),
-        table: None,
-        scope: "table-columns".into(),
-    });
+        "table-columns",
+    ));
     Ok(report)
 }

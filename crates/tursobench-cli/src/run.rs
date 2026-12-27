@@ -149,6 +149,13 @@ fn settings(invocation: &Invocation) -> Result<(ConnectionSettings, Duration), a
     ))
 }
 
+fn unrecorded(error: String) -> Failure {
+    Failure {
+        kind: ErrorKind::Io,
+        message: format!("Cannot record this command, so it was not run: {error}"),
+    }
+}
+
 /// What a command records about itself before it runs.
 fn recorded<'a>(
     invocation: &'a Invocation,
@@ -192,10 +199,7 @@ fn database_command(invocation: &Invocation) -> Report {
     let store = match activity::Store::open_default() {
         Ok(store) => store,
         Err(e) => {
-            return report.failed(Failure {
-                kind: ErrorKind::Io,
-                message: format!("Cannot record this command, so it was not run: {e}"),
-            });
+            return report.failed(unrecorded(e));
         }
     };
     let (settings, timeout) = match settings(invocation) {
@@ -244,10 +248,7 @@ fn database_command(invocation: &Invocation) -> Report {
     ) {
         Ok(id) => id,
         Err(e) => {
-            return report.failed(Failure {
-                kind: ErrorKind::Io,
-                message: format!("Cannot record this command, so it was not run: {e}"),
-            });
+            return report.failed(unrecorded(e));
         }
     };
     let context = exec::Context {

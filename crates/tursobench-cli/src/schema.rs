@@ -4,22 +4,12 @@ use crate::{
     args::Invocation,
     exec::{Outcome, single, succeeded},
     report::{Grid, Report},
-    target::{Standalone, Target},
+    target::{Standalone, Target, unexpected},
 };
 use serde_json::json;
 use std::{path::Path, time::Duration};
-use tursobench_core::{Access, Column, EventKind, Failure, SchemaSnapshot, Value};
-use tursobench_db::{Diagnostic, Operation, schema_compare};
-
-fn columns(names: &[&str]) -> Vec<Column> {
-    names
-        .iter()
-        .map(|n| Column {
-            name: (*n).into(),
-            declared_type: None,
-        })
-        .collect()
-}
+use tursobench_core::{Access, EventKind, Failure, SchemaSnapshot, Value};
+use tursobench_db::{Diagnostic, Operation, assistant::key_columns, schema_compare};
 
 pub(crate) fn ddl(invocation: &Invocation, target: &dyn Target, mut report: Report) -> Outcome {
     let name = invocation.get("name").unwrap_or_default().to_owned();
@@ -36,8 +26,7 @@ pub(crate) fn ddl(invocation: &Invocation, target: &dyn Target, mut report: Repo
 pub(crate) fn relationships(target: &dyn Target, mut report: Report) -> Outcome {
     let diagram = match target.call(Operation::Diagram)?.into_iter().last() {
         Some(EventKind::Diagram(d)) => d,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     let mut rows = vec![];
     let tables: Vec<_> = diagram
@@ -45,14 +34,31 @@ pub(crate) fn relationships(target: &dyn Target, mut report: Report) -> Outcome 
         .iter()
         .map(|t| match &t.inspection {
             Some(i) => {
-                let mut key: Vec<_> = i.table.columns.iter().filter(|c| c.primary_key > 0).collect();
+                let mut key: Vec<_> = i
+                    .table
+                    .columns
+                    .iter()
+                    .filter(|c| c.primary_key > 0)
+                    .collect();
                 key.sort_by_key(|c| c.primary_key);
                 for k in &i.foreign_keys {
                     rows.push(vec![
                         Value::Text(t.name.clone()),
-                        Value::Text(k.columns.iter().map(|(f, _)| f.as_str()).collect::<Vec<_>>().join(", ")),
+                        Value::Text(
+                            k.columns
+                                .iter()
+                                .map(|(f, _)| f.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
                         Value::Text(k.target.clone()),
-                        Value::Text(k.columns.iter().map(|(_, to)| to.as_deref().unwrap_or("(primary key)")).collect::<Vec<_>>().join(", ")),
+                        Value::Text(
+                            k.columns
+                                .iter()
+                                .map(|(_, to)| to.as_deref().unwrap_or("(primary key)"))
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                        ),
                         Value::Text(k.on_delete.clone()),
                     ]);
                 }
@@ -61,7 +67,7 @@ pub(crate) fn relationships(target: &dyn Target, mut report: Report) -> Outcome 
                     "kind": if i.table.is_table { "table" } else { "view" },
                     "primary_key": key.iter().map(|c| &c.name).collect::<Vec<_>>(),
                     "foreign_keys": i.foreign_keys.iter().map(|k| json!({
-                        "columns": k.columns.iter().map(|(from, to)| json!({"from": from, "to": to})).collect::<Vec<_>>(),
+                        "columns": key_columns(k),
                         "references": k.target,
                         "on_update": k.on_update,
                         "on_delete": k.on_delete,
@@ -78,26 +84,24 @@ pub(crate) fn relationships(target: &dyn Target, mut report: Report) -> Outcome 
     }
     report.data = json!({"tables": tables, "complete": !diagram.limited});
     report.outcome.rows = Some(rows.len() as u64);
-    report.grid = Some(Grid {
-        columns: columns(&[
+    report.grid = Some(Grid::of(
+        &[
             "table",
             "columns",
             "references",
             "referenced_columns",
             "on_delete",
-        ]),
+        ],
         rows,
-        table: None,
-        scope: "foreign-keys".into(),
-    });
+        "foreign-keys",
+    ));
     Ok(report)
 }
 
 fn snapshot(target: &dyn Target) -> Result<SchemaSnapshot, Failure> {
     match target.call(Operation::CaptureSchema)?.into_iter().last() {
         Some(EventKind::SchemaSnapshot(s)) => Ok(s),
-        Some(EventKind::Failed(f)) => Err(f),
-        other => Err(Failure::input(format!("Unexpected answer {other:?}"))),
+        other => Err(unexpected(other)),
     }
 }
 
@@ -140,9 +144,9 @@ pub(crate) fn diff(invocation: &Invocation, target: &dyn Target, mut report: Rep
         "migration_draft": (!migration.is_empty()).then(|| migration.join("\n")),
     });
     report.outcome.rows = Some(differences.len() as u64);
-    report.grid = Some(Grid {
-        columns: columns(&["status", "kind", "name", "details"]),
-        rows: differences
+    report.grid = Some(Grid::of(
+        &["status", "kind", "name", "details"],
+        differences
             .iter()
             .map(|d| {
                 vec![
@@ -153,9 +157,8 @@ pub(crate) fn diff(invocation: &Invocation, target: &dyn Target, mut report: Rep
                 ]
             })
             .collect(),
-        table: None,
-        scope: "schema-differences".into(),
-    });
+        "schema-differences",
+    ));
     if !migration.is_empty() {
         report
             .notes

@@ -5,14 +5,14 @@ use crate::{
     cells,
     exec::{Outcome, Step, result_report, single, streamed, succeeded},
     report::{Grid, Report},
-    target::Target,
+    target::{Target, unexpected},
 };
 use serde_json::{Map, Value as Json, json};
 use tursobench_core::{
     Browse, BrowseOptions, Column, ColumnKind, EventKind, Failure, Filter, FilterExpr, FilterOp,
     ForeignKey, Inspection, Table, Value,
 };
-use tursobench_db::{Operation, profile};
+use tursobench_db::{Operation, assistant::key_columns, profile};
 
 pub(crate) fn inspect(target: &dyn Target, name: &str) -> Result<Inspection, Failure> {
     match target
@@ -21,8 +21,7 @@ pub(crate) fn inspect(target: &dyn Target, name: &str) -> Result<Inspection, Fai
         .last()
     {
         Some(EventKind::Inspection(i)) => Ok(i),
-        Some(EventKind::Failed(f)) => Err(f),
-        other => Err(Failure::input(format!("Unexpected answer {other:?}"))),
+        other => Err(unexpected(other)),
     }
 }
 
@@ -409,14 +408,13 @@ pub(crate) fn refs(invocation: &Invocation, target: &dyn Target, mut report: Rep
         ]);
         refers_to.push(json!({
             "table": key.target,
-            "columns": key.columns.iter().map(|(from, to)| json!({"from": from, "to": to})).collect::<Vec<_>>(),
+            "columns": key_columns(key),
             "row": parent,
         }));
     }
     let diagram = match target.call(Operation::Diagram)?.into_iter().last() {
         Some(EventKind::Diagram(d)) => d,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     let mut referred_by = vec![];
     for child in diagram.tables.iter().filter_map(|t| t.inspection.as_ref()) {
@@ -467,7 +465,7 @@ pub(crate) fn refs(invocation: &Invocation, target: &dyn Target, mut report: Rep
             ]);
             referred_by.push(json!({
                 "table": child.table.name,
-                "columns": key.columns.iter().map(|(from, to)| json!({"from": from, "to": to})).collect::<Vec<_>>(),
+                "columns": key_columns(key),
                 "count": count,
                 "rows": rows,
             }));
@@ -485,17 +483,11 @@ pub(crate) fn refs(invocation: &Invocation, target: &dyn Target, mut report: Rep
         "refers_to": refers_to,
         "referred_by": referred_by,
     });
-    report.grid = Some(Grid {
-        columns: ["direction", "table", "columns", "rows"]
-            .map(|n| Column {
-                name: n.into(),
-                declared_type: None,
-            })
-            .to_vec(),
-        rows: grid,
-        table: None,
-        scope: "relationships".into(),
-    });
+    report.grid = Some(Grid::of(
+        &["direction", "table", "columns", "rows"],
+        grid,
+        "relationships",
+    ));
     Ok(report)
 }
 

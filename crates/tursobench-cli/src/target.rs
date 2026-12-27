@@ -22,6 +22,14 @@ pub trait Target {
     }
 }
 
+/// What went wrong when a call's last event is not the answer it should be.
+pub(crate) fn unexpected(answer: Option<EventKind>) -> Failure {
+    match answer {
+        Some(EventKind::Failed(failure)) => failure,
+        other => Failure::input(format!("Unexpected answer {other:?}")),
+    }
+}
+
 /// A session this process opened, closed (and its locks released) on drop.
 pub struct Standalone {
     session: Session,

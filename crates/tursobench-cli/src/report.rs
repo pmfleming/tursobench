@@ -85,6 +85,23 @@ pub struct Grid {
     /// What the rows are, as the typed formats label it.
     pub scope: String,
 }
+impl Grid {
+    /// Rows of the command's own making, under the columns `names`.
+    pub(crate) fn of(names: &[&str], rows: Vec<Vec<Value>>, scope: &str) -> Self {
+        Self {
+            columns: names
+                .iter()
+                .map(|&name| Column {
+                    name: name.into(),
+                    declared_type: None,
+                })
+                .collect(),
+            rows,
+            table: None,
+            scope: scope.into(),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct Report {

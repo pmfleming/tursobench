@@ -8,7 +8,7 @@ use crate::{
     exec::{Outcome, Step, succeeded},
     report::Report,
     rows::{column, inspect},
-    target::Target,
+    target::{Target, unexpected},
 };
 use serde_json::{Value as Json, json};
 use std::sync::atomic::AtomicBool;
@@ -79,10 +79,7 @@ impl Source {
                             out.extend(bytes);
                         }
                         Some(EventKind::ValueChunk { .. }) => break,
-                        Some(EventKind::Failed(f)) => return Err(f),
-                        other => {
-                            return Err(Failure::input(format!("Unexpected answer {other:?}")));
-                        }
+                        other => return Err(unexpected(other)),
                     }
                 }
                 Ok(out)
@@ -104,8 +101,7 @@ impl Source {
                     .last()
                 {
                     Some(EventKind::ValueLoaded { bytes, .. }) => Ok(bytes),
-                    Some(EventKind::Failed(f)) => Err(f),
-                    other => Err(Failure::input(format!("Unexpected answer {other:?}"))),
+                    other => Err(unexpected(other)),
                 }
             }
         }
@@ -302,8 +298,7 @@ pub(crate) fn value(invocation: &Invocation, target: &dyn Target, mut report: Re
                 .last()
             {
                 Some(EventKind::ValueSaved(_)) => {}
-                Some(EventKind::Failed(f)) => return Err(f.into()),
-                other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+                other => return Err(unexpected(other).into()),
             },
         }
         data["saved"] = json!(path);
@@ -342,10 +337,7 @@ pub(crate) fn value(invocation: &Invocation, target: &dyn Target, mut report: Re
                     .last()
                 {
                     Some(EventKind::ValueFound { offset, .. }) => offset,
-                    Some(EventKind::Failed(f)) => return Err(f.into()),
-                    other => {
-                        return Err(Failure::input(format!("Unexpected answer {other:?}")).into());
-                    }
+                    other => return Err(unexpected(other).into()),
                 }
             }
         };

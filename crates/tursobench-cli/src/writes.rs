@@ -7,12 +7,12 @@ use crate::{
     report::{Exit, Grid, Report, kind_name},
     rows::{column, value},
     spec::Writes,
-    target::Target,
+    target::{Target, unexpected},
 };
 use serde_json::{Map, Value as Json, json};
 use std::{path::PathBuf, sync::Arc};
 use tursobench_core::{
-    Bindings, Column, CommitOutcome, DraftBatch, Edit, ErrorKind, EventKind, Failure, ImportFormat,
+    Bindings, CommitOutcome, DraftBatch, Edit, ErrorKind, EventKind, Failure, ImportFormat,
     ImportSpec, InputKind, Table, Value, quote_identifier,
 };
 use tursobench_db::Operation;
@@ -148,8 +148,7 @@ fn script(invocation: &Invocation, target: &dyn Target, report: Report) -> Outco
 fn migrate(invocation: &Invocation, target: &dyn Target, report: Report) -> Outcome {
     let expected = match target.call(Operation::CaptureSchema)?.into_iter().last() {
         Some(EventKind::SchemaSnapshot(s)) => s,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     let sql = invocation.get("sql").unwrap_or_default().to_owned();
     let events = target.call(Operation::Migration {
@@ -162,8 +161,7 @@ fn migrate(invocation: &Invocation, target: &dyn Target, report: Report) -> Outc
 fn transfer(target: &dyn Target, operation: Operation, mut report: Report) -> Outcome {
     let outcome = match target.call(operation)?.into_iter().last() {
         Some(EventKind::TransferFinished(o)) => o,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     report.data = json!({
         "rows": outcome.rows,
@@ -417,8 +415,7 @@ fn edit(invocation: &Invocation, target: &dyn Target, mut report: Report) -> Out
         .last()
     {
         Some(EventKind::EditsCommitted(o)) => o,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     report.data = json!({
         "table": table.name,
@@ -494,8 +491,7 @@ fn import(invocation: &Invocation, target: &dyn Target, mut report: Report) -> O
         .last()
     {
         Some(EventKind::ImportPreview(p)) => p,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     let table = crate::rows::inspect(target, invocation.get("table").unwrap_or_default())?.table;
     let mut chosen: Map<String, Json> = Map::new();
@@ -589,17 +585,6 @@ pub fn summary(invocation: &Invocation) -> Json {
         _ => {}
     }
     summary
-}
-
-/// Columns for a request listing.
-pub(crate) fn columns(names: &[&str]) -> Vec<Column> {
-    names
-        .iter()
-        .map(|n| Column {
-            name: (*n).into(),
-            declared_type: None,
-        })
-        .collect()
 }
 
 #[cfg(test)]

@@ -5,11 +5,11 @@ use crate::{
     exec::{Outcome, bindings},
     report::{Grid, Report},
     rows::{browse, inspect},
-    target::Target,
+    target::{Target, unexpected},
 };
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use tursobench_core::{Column, ErrorKind, EventKind, Failure, ImportFormat, Value};
+use tursobench_core::{ErrorKind, EventKind, ImportFormat, Value};
 use tursobench_db::{Operation, sql};
 
 pub(crate) fn export(invocation: &Invocation, target: &dyn Target, mut report: Report) -> Outcome {
@@ -49,8 +49,7 @@ pub(crate) fn export(invocation: &Invocation, target: &dyn Target, mut report: R
     };
     let outcome = match target.call(operation)?.into_iter().last() {
         Some(EventKind::TransferFinished(o)) => o,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     report.data = json!({
         "path": path,
@@ -95,8 +94,7 @@ pub(crate) fn import_preview(
     };
     let preview = match target.call(operation)?.into_iter().last() {
         Some(EventKind::ImportPreview(p)) => p,
-        Some(EventKind::Failed(f)) => return Err(f.into()),
-        other => return Err(Failure::input(format!("Unexpected answer {other:?}")).into()),
+        other => return Err(unexpected(other).into()),
     };
     report.data = json!({
         "path": path,
@@ -104,19 +102,8 @@ pub(crate) fn import_preview(
         "rows": preview.rows.iter().map(|r| r.iter().map(crate::cells::natural).collect::<Vec<_>>()).collect::<Vec<_>>(),
         "scope": preview.scope,
     });
-    report.grid = Some(Grid {
-        columns: preview
-            .columns
-            .iter()
-            .map(|n| Column {
-                name: n.clone(),
-                declared_type: None,
-            })
-            .collect(),
-        rows: preview.rows,
-        table: None,
-        scope: "import-preview".into(),
-    });
+    let names: Vec<_> = preview.columns.iter().map(String::as_str).collect();
+    report.grid = Some(Grid::of(&names, preview.rows, "import-preview"));
     Ok(report)
 }
 
@@ -200,16 +187,10 @@ pub(crate) fn find(invocation: &Invocation) -> Report {
         ));
     }
     report.outcome.rows = Some(rows.len() as u64);
-    report.grid = Some(Grid {
-        columns: ["path", "bytes", "openable", "reason"]
-            .map(|n| Column {
-                name: n.into(),
-                declared_type: None,
-            })
-            .to_vec(),
+    report.grid = Some(Grid::of(
+        &["path", "bytes", "openable", "reason"],
         rows,
-        table: None,
-        scope: "database-files".into(),
-    });
+        "database-files",
+    ));
     report
 }

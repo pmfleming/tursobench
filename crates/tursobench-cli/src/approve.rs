@@ -294,9 +294,9 @@ pub(crate) fn command(invocation: &Invocation) -> Report {
         _ => store.pending(None).map_err(Failure::input).map(|pending| {
             let now = now_ms();
             report.data = json!({"pending": pending.iter().map(shown).collect::<Vec<_>>()});
-            report.grid = Some(Grid {
-                columns: writes::columns(&["id", "database", "command", "caller", "expires_in_s"]),
-                rows: pending
+            report.grid = Some(Grid::of(
+                &["id", "database", "command", "caller", "expires_in_s"],
+                pending
                     .iter()
                     .map(|a| {
                         vec![
@@ -308,9 +308,8 @@ pub(crate) fn command(invocation: &Invocation) -> Report {
                         ]
                     })
                     .collect(),
-                table: None,
-                scope: "approvals".into(),
-            });
+                "approvals",
+            ));
         }),
     };
     match result {

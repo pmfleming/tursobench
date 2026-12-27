@@ -17,7 +17,7 @@ use std::{
     time::Duration,
 };
 use turso::Connection;
-use tursobench_core::{Failure, Ticket, Value, quote_identifier};
+use tursobench_core::{Failure, ForeignKey, Inspection, Ticket, Value, quote_identifier};
 
 /// Assistant request IDs never collide with the UI's, which count up from 1.
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1 << 62);
@@ -315,11 +315,18 @@ async fn describe(c: &Connection, name: &str) -> Reply {
         ddl.truncate(end);
         ddl_truncated = true;
     }
+    let mut described = described(&inspection);
+    described["quoted_name"] = json!(quote_identifier(&inspection.table.name));
+    described["ddl"] = json!(ddl);
+    described["ddl_truncated"] = json!(ddl_truncated);
+    Ok(described)
+}
+/// A table or view as agents see it, in the app and on the command line.
+pub fn described(inspection: &Inspection) -> Json {
     let table = &inspection.table;
-    Ok(json!({
+    json!({
         "name": table.name,
         "kind": if table.is_table { "table" } else { "view" },
-        "quoted_name": quote_identifier(&table.name),
         "columns": table.columns.iter().map(|c| json!({
             "name": c.name,
             "type": c.declared_type,
@@ -337,13 +344,16 @@ async fn describe(c: &Connection, name: &str) -> Reply {
         })).collect::<Vec<_>>(),
         "foreign_keys": inspection.foreign_keys.iter().map(|k| json!({
             "references": k.target,
-            "columns": k.columns.iter().map(|(from, to)| json!({"from": from, "to": to})).collect::<Vec<_>>(),
+            "columns": key_columns(k),
             "on_update": k.on_update,
             "on_delete": k.on_delete,
         })).collect::<Vec<_>>(),
-        "ddl": ddl,
-        "ddl_truncated": ddl_truncated,
-    }))
+    })
+}
+/// The pairs of columns a foreign key joins.
+pub fn key_columns(key: &ForeignKey) -> Vec<Json> {
+    let pair = |(from, to): &(String, _)| json!({"from": from, "to": to});
+    key.columns.iter().map(pair).collect()
 }
 
 async fn query(

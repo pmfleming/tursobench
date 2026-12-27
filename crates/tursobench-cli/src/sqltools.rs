@@ -8,7 +8,7 @@ use crate::{
     target::Target,
 };
 use serde_json::json;
-use tursobench_core::{Bindings, Column, ErrorKind, Failure, Value};
+use tursobench_core::{Bindings, ErrorKind, Failure, Value};
 use tursobench_db::{Operation, sql};
 
 pub(crate) fn explain(invocation: &Invocation, target: &dyn Target, report: Report) -> Outcome {
@@ -124,15 +124,11 @@ pub(crate) fn offline(invocation: &Invocation) -> Report {
     match invocation.command.name {
         "sql split" => {
             report.data = json!({"statements": statements});
-            report.grid = Some(Grid {
-                columns: vec![Column {
-                    name: "statement".into(),
-                    declared_type: None,
-                }],
-                rows: statements.iter().map(|s| vec![text_cell(s)]).collect(),
-                table: None,
-                scope: "statements".into(),
-            });
+            report.grid = Some(Grid::of(
+                &["statement"],
+                statements.iter().map(|s| vec![text_cell(s)]).collect(),
+                "statements",
+            ));
         }
         "sql params" => {
             let names: Vec<_> = statements
