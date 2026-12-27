@@ -137,8 +137,7 @@ impl App {
                         self.database.document.result.current,
                     )),
                 });
-                self.database.status =
-                    "Counting rows; full scan, discard interrupts SELECT reads; writes finish normally".into();
+                self.database.status = "Counting rows with a full scan…".into();
             }
             Some(Err(e)) => self.database.status = e.to_string(),
             None => {}

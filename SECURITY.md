@@ -36,8 +36,9 @@ security reporting process; mention the TursoBench impact in a private report he
   See [shared access](docs/shared-access.md) for the qualified protocol and limits.
 - Back up closed databases with all required WAL state before writes. Copying
   only the main file of a live database is not a safe backup.
-- Queries are not sandboxed. Discarding results does not cancel execution or
-  roll back writes; engine memory use is not bounded by the result display limits.
+- Queries are not sandboxed. Stop ends a running statement but does
+  not roll back statements that already finished; engine memory use is not bounded
+  by the result display limits.
 - The assistant sends what the agent reads to that agent's vendor, under your
   own plan and the vendor's terms. Share only the schema for sensitive data.
   Settings checks CLI sign-in state, method and plan in separate processes.

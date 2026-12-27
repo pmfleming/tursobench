@@ -149,3 +149,20 @@ fn a_closing_session_answers_waiting_remote_calls() {
     let error = remote.call(read("SELECT 1"), WAIT).unwrap_err();
     assert_eq!(error.kind, ErrorKind::Interrupted);
 }
+
+#[test]
+fn a_write_past_its_timeout_is_undone_before_the_caller_is_told() {
+    let (_dir, path) = fixture();
+    let mut client = Client::open(&path, Access::ReadWrite);
+    let remote = client.session.remote();
+    let write = Operation::Execute {
+        sql: "WITH RECURSIVE n(x) AS (VALUES(10) UNION ALL SELECT x+1 FROM n WHERE x<100000000) INSERT INTO notes SELECT x,'x' FROM n".into(),
+        parameters: vec![],
+        budget: Budget::default(),
+    };
+    let failure = remote.call(write, Duration::from_millis(200)).unwrap_err();
+    assert_eq!(failure.kind, ErrorKind::Interrupted, "{failure}");
+    assert!(failure.message.contains("was stopped"), "{failure}");
+    assert_eq!(client.count("notes"), 2);
+    client.close();
+}

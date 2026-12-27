@@ -1,7 +1,7 @@
 //! Imports, exports and maintenance: each refuses to run after an unconfirmed
 //! outcome and reports the editor's transaction state afterwards.
 use super::{Output, Worker};
-use crate::{sql, transfers};
+use crate::{connection::limit, sql, transfers};
 use std::path::{Path, PathBuf};
 use tursobench_core::{
     Access, Bindings, Browse, Completion, ConnectionSettings, ErrorKind, EventKind, Failure,
@@ -52,16 +52,19 @@ impl Worker<'_> {
         } else {
             (self.browse, "complete-table")
         };
-        let read = sql::stoppable_read(&text).then(|| {
+        // An export is asked for by name and can be cancelled, so even a long
+        // read is not held to the limit on ordinary reads.
+        limit(connection, self.settings.write_timeout_ms)?;
+        let running =
             self.output
                 .discard
-                .interruptible(ticket.request, connection)
-        });
+                .interruptible(ticket.request, connection, sql::stop(&text));
         let result = transfers::export(connection, &path, &text, parameters, scope, || {
             self.output.discarded(ticket)
         })
         .await;
-        drop(read);
+        drop(running);
+        limit(connection, self.settings.query_timeout_ms)?;
         let mut outcome = result?;
         if editor {
             let completion = Completion {
@@ -120,7 +123,7 @@ impl Worker<'_> {
         if self.access != Access::ReadWrite {
             return Err(Failure::input("Checkpoint requires write access"));
         }
-        transfers::checkpoint(self.editor).await?;
+        self.checkpointed().await?;
         Ok(EventKind::TransferFinished(TransferOutcome {
             rows: 0,
             changed: 0,
@@ -148,6 +151,11 @@ impl Worker<'_> {
         if destination.exists() {
             return Err(Failure::input("Backup destination already exists"));
         }
-        transfers::checkpoint(self.editor).await
+        self.checkpointed().await
+    }
+    async fn checkpointed(&self) -> Result<(), Failure> {
+        limit(self.editor, self.settings.write_timeout_ms)?;
+        let result = transfers::checkpoint(self.editor).await;
+        result.and(limit(self.editor, self.settings.query_timeout_ms))
     }
 }

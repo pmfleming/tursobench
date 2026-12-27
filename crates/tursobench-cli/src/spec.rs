@@ -205,7 +205,7 @@ pub static TIMEOUT: Arg = option!(
     "seconds",
     Kind::Integer,
     Some("60"),
-    "How long to wait for the database to answer each request"
+    "How long to wait for the database to answer each request; a statement still running is stopped, and a write undone"
 );
 pub static BUSY_TIMEOUT: Arg = option!(
     "busy-timeout",
@@ -219,7 +219,7 @@ pub static STATEMENT_TIMEOUT: Arg = option!(
     "ms",
     Kind::Integer,
     Some("30000"),
-    "Stop a statement after this long (0 disables; at most 3600000)"
+    "Stop a statement after this long (0 disables; at most 3600000). A write is limited only when this is given"
 );
 pub static STANDALONE: Arg = flag!(
     "standalone",

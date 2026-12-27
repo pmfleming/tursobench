@@ -203,8 +203,8 @@ reachable in the sidebar. Their path cannot be edited or cleared by cancelling a
   database, and are disabled at zero. Clearing is immediate, with no undo.
 - **Checks:** Storage contains database files, journal mode, page count and free
   pages; Validation contains integrity and foreign-key checks. All six actions
-  are read-only. They run on the browse worker and may take time; discarding result
-  delivery can interrupt supported SELECT reads; statement deadlines also apply.
+  are read-only. They run on the browse worker and may take time; Stop ends one,
+  and the read deadline also applies.
   Hover a check for the PRAGMA it runs; its result opens in the SQL tile. **Tools**
   lists the four windows: Compare schemas (F7), PRAGMA dashboard, Data profiling and
   Transfer & maintenance, the separate import/export/checkpoint/backup panel.
@@ -505,10 +505,14 @@ See [storage details](data-formats.md) for the schema, limits and recovery behav
 Turso refuses a whole database that contains a STORED generated column or a virtual
 table it has no module for, such as SQLite FTS5 or R-Tree. The error names which one.
 
-Discard can interrupt a supported SELECT/EXPLAIN read; writes and RETURNING finish
-when output is discarded. A cooperative engine deadline defaults to 30 seconds.
-Neither discard nor timeout proves rollback. Unknown outcomes block further
-mutations until reopen and inspection. Engine allocations remain unbounded: a huge
+Stop ends the running statement, whether it reads or writes. A stopped write is
+undone in full; an open transaction stays open with its earlier work, and statements
+of a script that already finished keep their changes unless the script is atomic.
+A commit that has begun finishes. Reads also end at a deadline, 30 seconds by
+default; writes, imports, exports and integrity checks run for as long as they
+need. Replacing or closing a view ends its read but lets a running write finish.
+The engine checks for a stop between steps, so one long step can delay it. Unknown
+outcomes block further mutations until reopen and inspection. Engine allocations remain unbounded: a huge
 cell/query can exhaust memory even with bounded application retention.
 
 Default query retention is 1,000 rows / 8 MiB / 64 KiB per cell. Oversized values

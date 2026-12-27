@@ -44,6 +44,7 @@ fn deadlines_interrupt_cpu_queries_and_writes_and_connections_recover() {
         Access::ReadWrite,
         ConnectionSettings {
             query_timeout_ms: 10,
+            write_timeout_ms: 10,
             ..ConnectionSettings::default()
         },
         || {},
@@ -78,6 +79,139 @@ fn deadlines_interrupt_cpu_queries_and_writes_and_connections_recover() {
     );
     assert_eq!(count_items(&s, 9, ""), vec![vec![Value::Integer(2)]]);
     common::close(&s);
+}
+
+/// An insert of `rows` rows into `items`, from ID 10.
+fn fill(rows: usize) -> String {
+    format!(
+        "WITH RECURSIVE n(x) AS (VALUES(10) UNION ALL SELECT x+1 FROM n WHERE x<{}) INSERT INTO items SELECT x,'large' FROM n",
+        9 + rows
+    )
+}
+const ENDLESS: usize = 100_000_000;
+/// Waits for the statement of `ticket` to be running, then stops it.
+fn cancel_running(s: &Session, request: u64) {
+    loop {
+        if matches!(common::event(s).kind, EventKind::Columns(_)) {
+            break;
+        }
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    s.cancel(request);
+}
+
+#[test]
+fn writes_outlast_the_read_limit_and_a_discard() {
+    let (_dir, path) = fixture();
+    let settings = ConnectionSettings {
+        query_timeout_ms: 20,
+        ..ConnectionSettings::default()
+    };
+    let s = Session::open_with_settings(path, Access::ReadWrite, settings, || {}).unwrap();
+    assert!(matches!(common::event(&s).kind, EventKind::Opened(_)));
+    submit(&s, 1, execute(&fill(20_000), Budget::default()));
+    s.discard_results(1);
+    let write = finished(&s);
+    assert!(write.error.is_none(), "{write:?}");
+    assert!(
+        write.elapsed_ms > 20 && write.changed == 20_000,
+        "{write:?}"
+    );
+    // Reads keep their limit after a write has run without one.
+    let read = query(&s, 2, BILLION_SUM).completion.unwrap().error.unwrap();
+    assert_eq!(read.kind, ErrorKind::Interrupted);
+    assert!(read.message.contains("0.02 s limit"), "{read}");
+    common::close(&s);
+}
+
+#[test]
+fn a_cancelled_write_is_undone_and_leaves_the_transaction_usable() {
+    use tursobench_core::TransactionState::{Active, Autocommit};
+    let (_dir, path) = fixture();
+    let s = common::opened(&path, Access::ReadWrite);
+    let started = std::time::Instant::now();
+    submit(&s, 1, execute(&fill(ENDLESS), Budget::default()));
+    // A write queued behind it is stopped before it starts.
+    submit(&s, 2, execute("DELETE FROM items", Budget::default()));
+    s.cancel(2);
+    cancel_running(&s, 1);
+    for _ in 0..2 {
+        let stopped = finished(&s);
+        assert_eq!(stopped.error.unwrap().kind, ErrorKind::Interrupted);
+        assert_eq!((stopped.changed, stopped.transaction), (0, Autocommit));
+    }
+    assert_eq!(count_items(&s, 3, ""), vec![vec![Value::Integer(2)]]);
+
+    query(&s, 4, "BEGIN");
+    query(&s, 5, "INSERT INTO items VALUES(3,'kept')");
+    submit(&s, 6, execute(&fill(ENDLESS), Budget::default()));
+    cancel_running(&s, 6);
+    let stopped = finished(&s);
+    assert_eq!((stopped.changed, stopped.transaction), (0, Active));
+    assert!(stopped.error.unwrap().message.contains("is kept"));
+    query(&s, 7, "COMMIT");
+    assert_eq!(count_items(&s, 8, ""), vec![vec![Value::Integer(3)]]);
+
+    let script = Operation::Script {
+        sql: format!("INSERT INTO items VALUES(4,'undone'); {}", fill(ENDLESS)),
+        parameters: vec![].into(),
+        atomic: true,
+        budget: Budget::default(),
+    };
+    submit(&s, 9, script);
+    std::thread::sleep(Duration::from_millis(200));
+    s.cancel(9);
+    let stopped = finished(&s);
+    assert_eq!((stopped.changed, stopped.transaction), (0, Autocommit));
+    assert_eq!(count_items(&s, 10, ""), vec![vec![Value::Integer(3)]]);
+    assert!(started.elapsed() < Duration::from_secs(20));
+    common::close(&s);
+}
+
+#[test]
+fn staged_edits_can_be_stopped_until_they_commit() {
+    use tursobench_core::{CommitOutcome, DraftBatch, Edit};
+    let (_dir, path) = common::database(
+        "slow.db",
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY, v TEXT)",
+            "CREATE TABLE log(x INTEGER)",
+            "INSERT INTO t VALUES (1, 'a')",
+            "CREATE TRIGGER slow AFTER UPDATE ON t BEGIN INSERT INTO log WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000000) SELECT x FROM n; END",
+        ],
+    );
+    let mut h = common::Client::open(&path, Access::ReadWrite);
+    let (table, page) = h.browse("t", 0);
+    let edits = vec![Edit::Update {
+        original: page.rows[0].clone(),
+        changes: vec![(1, Value::Text("b".into()))],
+    }];
+    submit(
+        &h.session,
+        90,
+        Operation::CommitEdits(DraftBatch { table, edits }),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    h.session.cancel(90);
+    let EventKind::EditsCommitted(outcome) = common::event(&h.session).kind else {
+        panic!("expected the commit's outcome");
+    };
+    let CommitOutcome::Rejected(failure) = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert_eq!(failure.kind, ErrorKind::Interrupted);
+    // The same statement run as SQL is stopped, and undone, the same way.
+    submit(
+        &h.session,
+        91,
+        execute("UPDATE t SET v = 'c'", Budget::default()),
+    );
+    cancel_running(&h.session, 91);
+    let error = finished(&h.session).error.unwrap();
+    assert_eq!(error.kind, ErrorKind::Interrupted, "{error}");
+    assert_eq!(h.browse("t", 0).1.rows, page.rows);
+    assert_eq!(h.count("log"), 0);
+    h.close();
 }
 
 #[test]

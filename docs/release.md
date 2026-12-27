@@ -83,7 +83,7 @@ not certify general latency or total process-memory limits.
   post-close exclusive coordination reservation and refuses a live-peer copy.
   MVCC databases are never shared: a writable session holds the file exclusively.
   These local scenarios are not broad production multiprocess certification.
-- Engine deadlines are cooperative. Application budgets do not bound engine
+- Engine deadlines and stops are cooperative. Application budgets do not bound engine
   allocations, a complete incoming row, process memory or shutdown latency.
   Process OOM, physical engine disk-full/I/O faults and every storage syscall
   failure have not been certified. Deterministic boundary/writer failures test

@@ -197,7 +197,7 @@ async fn stream(
         &mut writer,
         &json!({"record":"header","format":"tursobench-typed-jsonl","version":2,"engine":"turso-0.8.3","scope":scope,"rows_expected":null,"columns":columns.iter().map(|c|json!({"name":c.name,"declared_type":c.declared_type})).collect::<Vec<_>>()}),
     )?;
-    let stoppable = sql::stoppable_read(text);
+    let stoppable = sql::stop(text) == crate::Stop::OnDiscard;
     let mut rows = stmt.query(params).await.map_err(failure)?;
     match drain(&mut rows, &mut writer, &mut outcome, stoppable, cancel).await {
         Ok(true) => {
@@ -278,7 +278,7 @@ async fn verify_integrity(
         .await
         .map_err(failure)?;
     let c = db.connect().map_err(failure)?;
-    crate::connection::configure(&c, settings).await?;
+    crate::connection::configure(&c, settings.for_writes()).await?;
     let mut rows = c
         .query("PRAGMA integrity_check", ())
         .await

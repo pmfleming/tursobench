@@ -45,54 +45,111 @@ const EVENT_CAPACITY: usize = 8;
 /// request; a newer view must never suppress an older view's unrelated results.
 #[derive(Default)]
 struct DeliveryControl {
-    requests: Mutex<std::collections::BTreeMap<u64, (bool, usize)>>,
-    active_read: Mutex<Option<ActiveRead>>,
+    requests: Mutex<std::collections::BTreeMap<u64, Pending>>,
+    active: Mutex<Option<ActiveStatement>>,
     /// Requests whose events go to one caller's channel instead of the
     /// session's event stream; `true` marks a request's last event.
     routes: Mutex<std::collections::HashMap<u64, SyncSender<(Event, bool)>>>,
 }
-struct ActiveRead {
+#[derive(Default)]
+struct Pending {
+    /// Its results are no longer wanted.
+    discarded: bool,
+    /// Its work is no longer wanted either.
+    cancelled: bool,
+    bytes: usize,
+}
+/// Which requests end a running statement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stop {
+    /// Discarding is enough: nobody is waiting for the read.
+    OnDiscard,
+    /// Only cancelling, or a limit; the engine then undoes the statement.
+    OnCancel,
+    /// Nothing: interrupting it could leave its outcome in doubt.
+    Never,
+}
+struct ActiveStatement {
     request: u64,
+    stop: Stop,
     interrupt: Box<dyn Fn() + Send + Sync>,
 }
 impl DeliveryControl {
     fn discarded(&self, request: u64) -> bool {
-        self.requests
-            .lock()
-            .unwrap()
-            .get(&request)
-            .map(|(discarded, _)| *discarded)
-            .unwrap_or(false)
+        let requests = self.requests.lock().unwrap();
+        requests.get(&request).is_some_and(|r| r.discarded)
     }
+    fn cancelled(&self, request: u64) -> bool {
+        let requests = self.requests.lock().unwrap();
+        requests.get(&request).is_some_and(|r| r.cancelled)
+    }
+    /// Drops a request's results. A read ends; a write runs to completion.
     fn discard(&self, request: u64) {
-        if let Some(discarded) = self.requests.lock().unwrap().get_mut(&request) {
-            discarded.0 = true;
+        if let Some(pending) = self.requests.lock().unwrap().get_mut(&request) {
+            pending.discarded = true;
         }
-        if let Some(active) = &*self.active_read.lock().unwrap()
-            && active.request == request
+        self.interrupt(|active| active.request == request && active.stop == Stop::OnDiscard);
+    }
+    /// Stops a request, writes included.
+    fn cancel(&self, request: u64) {
+        if let Some(pending) = self.requests.lock().unwrap().get_mut(&request) {
+            pending.discarded = true;
+            pending.cancelled = true;
+        }
+        self.interrupt(|active| active.request == request);
+    }
+    /// Interrupts the running statement if it is one `wanted` picks.
+    fn interrupt(&self, wanted: impl Fn(&ActiveStatement) -> bool) {
+        if let Some(active) = &*self.active.lock().unwrap()
+            && wanted(active)
         {
             (active.interrupt)();
         }
     }
+    /// Records a request before it is queued, unless the queue's byte budget
+    /// is spent.
+    fn admit(&self, request: u64, bytes: usize) -> bool {
+        let mut requests = self.requests.lock().unwrap();
+        let queued = requests.values().map(|r| r.bytes).sum::<usize>();
+        if queued.saturating_add(bytes) > COMMAND_BYTES {
+            return false;
+        }
+        let pending = Pending {
+            bytes,
+            ..Default::default()
+        };
+        requests.insert(request, pending);
+        true
+    }
     fn finished(&self, request: u64) {
         self.requests.lock().unwrap().remove(&request);
     }
-    /// Lets `discard` interrupt `connection` for `request` until the guard drops.
-    fn interruptible(&self, request: u64, connection: &turso::Connection) -> Interruptible<'_> {
+    /// Lets `request` be stopped while it runs on `connection`, until the
+    /// guard drops.
+    fn interruptible(
+        &self,
+        request: u64,
+        connection: &turso::Connection,
+        stop: Stop,
+    ) -> Option<Interruptible<'_>> {
+        if stop == Stop::Never {
+            return None;
+        }
         let connection = connection.clone();
-        *self.active_read.lock().unwrap() = Some(ActiveRead {
+        *self.active.lock().unwrap() = Some(ActiveStatement {
             request,
+            stop,
             interrupt: Box::new(move || {
                 let _ = connection.interrupt();
             }),
         });
-        Interruptible(self)
+        Some(Interruptible(self))
     }
 }
 struct Interruptible<'a>(&'a DeliveryControl);
 impl Drop for Interruptible<'_> {
     fn drop(&mut self) {
-        *self.0.active_read.lock().unwrap() = None;
+        *self.0.active.lock().unwrap() = None;
     }
 }
 
@@ -419,27 +476,17 @@ impl Session {
         if request.ticket.session != self.id || request.ticket.database != self.id {
             return Err(Failure::input("Wrong session identity"));
         }
-        let mut pending = self.discard.requests.lock().unwrap();
         let id = request.ticket.request;
-        if pending.contains_key(&id) {
+        if self.discard.requests.lock().unwrap().contains_key(&id) {
             return Err(Failure::input("Request is already pending"));
         }
-        let bytes = request.operation.bytes();
-        if bytes > COMMAND_BYTES
-            || pending
-                .values()
-                .map(|(_, bytes)| bytes)
-                .sum::<usize>()
-                .saturating_add(bytes)
-                > COMMAND_BYTES
-        {
+        if !self.discard.admit(id, request.operation.bytes()) {
             return Err(Failure::input(
                 "Pending requests exceed the 16 MiB queue budget",
             ));
         }
-        pending.insert(id, (false, bytes));
         if let Err(error) = self.commands.try_send(request) {
-            pending.remove(&id);
+            self.discard.finished(id);
             return Err(Failure::input(format!("Worker queue unavailable: {error}")));
         }
         Ok(())
@@ -464,8 +511,15 @@ impl Session {
             closing: self.closing.clone(),
         }
     }
+    /// Drops a request's results. A read ends; a write runs to completion.
     pub fn discard_results(&self, request: u64) {
         self.discard.discard(request);
+    }
+    /// Stops a request. A running write is undone, leaving an open transaction
+    /// as it was before the statement; a commit already under way finishes.
+    /// The request still answers, saying which happened.
+    pub fn cancel(&self, request: u64) {
+        self.discard.cancel(request);
     }
     pub fn close(&self) {
         if !self.closing.swap(true, Ordering::AcqRel) {
@@ -476,9 +530,9 @@ impl Session {
                 operation: Operation::Close,
             });
         }
-        if let Some(active) = &*self.discard.active_read.lock().unwrap() {
-            (active.interrupt)();
-        }
+        // A running write finishes first; `cancel` ends it sooner.
+        self.discard
+            .interrupt(|active| active.stop == Stop::OnDiscard);
     }
 }
 impl Drop for Session {

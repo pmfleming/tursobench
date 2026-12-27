@@ -400,9 +400,7 @@ impl App {
                 operation = maintenance.or(import).or(export);
                 if state.ticket.is_some() {
                     ui.spinner();
-                    cancel = ui
-                        .button("Cancel transfer after the current write")
-                        .clicked();
+                    cancel = ui.button("Cancel transfer").clicked();
                 }
                 ui.label(&state.message);
             });
@@ -411,7 +409,7 @@ impl App {
             && let Some(ticket) = self.database.tools.transfers.ticket
             && let Some(session) = &self.database.session
         {
-            session.discard_results(ticket.request);
+            session.cancel(ticket.request);
         }
         if let Some(operation) = operation {
             self.transfer_request(operation);

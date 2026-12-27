@@ -38,7 +38,7 @@ Submission never blocks the GUI. Obsolete queued reads can be skipped; editor
 ordering is preserved and pending catalog refreshes coalesce. The event queue has
 8 slots with backpressure. Discard/disconnect release row-delivery pressure.
 
-Close rejects queued/new work, interrupts an active stoppable read, waits for
+Close rejects queued/new work, interrupts an active read, waits for
 remaining work, explicitly rolls back, and drops connections, database and deferred
 backing and all admission locks before acknowledging Closed. Cleanup failure is reported. Dropping a
 Session is best effort; worker disconnection is UNKNOWN, not an acknowledgement.
@@ -63,13 +63,17 @@ or rollback uncertainty remains UNKNOWN. Named parameters are scoped per step;
 nonempty positional script bindings are rejected. Cached script results share
 8 MiB; selecting one may use another bounded 8 MiB display copy.
 
-SELECT/EXPLAIN delivery stops at limits; discard/close can interrupt the active
-read through the pinned wrapper patch. Writes/RETURNING finish when output is
-limited or discarded. Every configured connection has a cooperative engine
-statement deadline (default 30 s, zero disables, maximum 1 h). Busy timeout defaults
-to 250 ms, range 0–5000 ms, with no application retries. Settings apply on reopen.
-Neither interruption nor timeout proves rollback. Completions report delivery
-(Complete/Limited/Discarded), execution error and observed transaction state
+SELECT/EXPLAIN delivery stops at limits; `discard_results`/close interrupt the
+active read through the pinned wrapper patch, and let a write or RETURNING finish.
+`cancel(request)` stops writes too, including imports, exports and staged commits:
+the engine undoes the interrupted statement in full, an open transaction keeps its
+earlier work, and the completion says so. COMMIT itself is never interrupted, so a
+stop cannot make a commit ambiguous. Reads have a cooperative engine deadline
+(`query_timeout_ms`, default 30 s); writes, transfers and integrity verification
+use `write_timeout_ms` (default none). Zero disables; the maximum is 1 h. Busy
+timeout defaults to 250 ms, range 0–5000 ms, with no application retries. Settings
+apply on reopen. Completions report delivery (Complete/Limited/Discarded), execution
+error and observed transaction state
 separately. Already decoded buffered rows are flushed on a later execution error.
 The UI keeps 100 outcomes, including replaced operations. Unknown application-owned
 transaction outcomes block further mutations until close/reopen and inspection.

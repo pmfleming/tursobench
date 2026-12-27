@@ -833,7 +833,7 @@ const HELP: &[(&str, &[HelpRow])] = &[
             ),
             (
                 &[],
-                "Discard suppresses delivery; execution and writes continue until the worker reports completion.",
+                "Stop ends the running statement. A stopped write changes nothing; statements that already finished keep their changes.",
             ),
             (
                 &[],

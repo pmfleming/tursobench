@@ -62,12 +62,13 @@ Observed on Linux x86_64, Rust 1.95.0:
   Do not copy a live main file without its WAL. Verified backup reserves native
   coordination after engine close and refuses publication if a peer remains.
 - The local Rust wrapper patch exposes the pinned SDK's existing interrupt and
-  per-statement timeout methods. Default deadline: 30 seconds, configurable after
-  reopen; zero disables. Discard/close interrupt SELECT/EXPLAIN reads; writes drain
-  unless their engine deadline is exceeded. CPU aggregate interruption, interrupted
-  insert atomicity, manual rollback and connection reuse pass real-engine tests.
-  Interrupt reports observed transaction state; it is not proof that preceding
-  work was rolled back. Engine deadlines are cooperative and do not certify a
+  per-statement timeout methods. Reads default to 30 seconds, configurable after
+  reopen; writes have no deadline; zero disables. Discard/close interrupt reads; an
+  explicit stop interrupts writes. CPU aggregate interruption, interrupted insert,
+  update and index-build atomicity, an open transaction surviving a stopped
+  statement, manual rollback and connection reuse pass real-engine tests. The
+  engine reports an interrupt inside a trigger as "database is locked"; the worker
+  reports it as stopped. COMMIT is never interrupted. Engine deadlines are cooperative and do not certify a
   hard process-memory or shutdown bound.
 - Bounded application retention and queues, not a hard process memory limit.
   Engine allocates a complete row before delivery; hostile huge values/queries

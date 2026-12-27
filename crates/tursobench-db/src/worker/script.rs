@@ -6,7 +6,7 @@ use super::{
     execute::{ExecutionContext, MAX_BYTES, MAX_ROWS, Query, elapsed_ms, execute},
 };
 use crate::{
-    connection::{failure, metadata_bytes, rollback},
+    connection::{failure, limit, metadata_bytes, rollback},
     schema_compare, sql,
 };
 use std::sync::{Arc, Mutex};
@@ -230,6 +230,7 @@ impl Worker<'_> {
         let context = ExecutionContext {
             out: &output,
             access: self.access,
+            settings: self.settings,
             depot: &mut self.depot,
             tail: false,
         };
@@ -252,6 +253,18 @@ impl Worker<'_> {
         summary: &mut Completion,
         discarded: bool,
     ) -> bool {
+        // A large commit or rollback must not run into the limit on reads.
+        if let Err(e) = limit(self.editor, self.settings.write_timeout_ms) {
+            unknown(summary, format!("Atomic script outcome UNKNOWN: {e}"));
+            return false;
+        }
+        let rolled_back = self.settle(ticket, summary, discarded).await;
+        if let Err(e) = limit(self.editor, self.settings.query_timeout_ms) {
+            summary.error.get_or_insert(e);
+        }
+        rolled_back
+    }
+    async fn settle(&mut self, ticket: Ticket, summary: &mut Completion, discarded: bool) -> bool {
         if summary.error.is_some() || discarded {
             match rollback(self.editor).await {
                 Ok(()) => {

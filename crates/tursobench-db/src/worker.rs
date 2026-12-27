@@ -54,6 +54,9 @@ impl Output {
     fn discarded(&self, t: Ticket) -> bool {
         self.discard.discarded(t.request) || self.closing()
     }
+    fn cancelled(&self, t: Ticket) -> bool {
+        self.discard.cancelled(t.request)
+    }
     fn closing(&self) -> bool {
         self.closing.load(Ordering::Acquire)
     }
@@ -417,6 +420,7 @@ impl<'a> Worker<'a> {
             ExecutionContext {
                 out: self.output,
                 access,
+                settings: self.settings,
                 depot: &mut self.depot,
                 tail,
             },
@@ -448,7 +452,11 @@ impl<'a> Worker<'a> {
             Operation::Diagram => self.diagram().await,
             Operation::Inspect(name) => self.inspect(&name).await,
             Operation::CommitEdits(batch) => {
-                let commit = edits::commit(self.db, self.access, self.settings, batch);
+                let stop = edits::Cancel {
+                    control: &self.output.discard,
+                    request: ticket.request,
+                };
+                let commit = edits::commit(self.db, self.access, self.settings, batch, stop);
                 let outcome = edits::guarded(&mut self.uncertain, commit).await;
                 if matches!(outcome, CommitOutcome::Committed { .. }) {
                     self.output.invalidated(ticket, false);

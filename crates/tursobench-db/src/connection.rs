@@ -83,8 +83,7 @@ pub(crate) async fn pragma(c: &Connection, sql: &str) -> Result<Option<turso::Va
     Ok(value)
 }
 pub(crate) async fn configure(c: &Connection, settings: ConnectionSettings) -> Result<(), Failure> {
-    c.query_timeout(Duration::from_millis(settings.query_timeout_ms))
-        .map_err(failure)?;
+    limit(c, settings.query_timeout_ms)?;
     c.busy_timeout(Duration::from_millis(settings.busy_timeout_ms))
         .map_err(failure)?;
     c.execute("PRAGMA foreign_keys = ON", ())
@@ -99,6 +98,11 @@ pub(crate) async fn configure(c: &Connection, settings: ConnectionSettings) -> R
         ));
     }
     Ok(())
+}
+/// Limits how long each later statement on `c` may run; zero is no limit.
+pub(crate) fn limit(c: &Connection, milliseconds: u64) -> Result<(), Failure> {
+    c.query_timeout(Duration::from_millis(milliseconds))
+        .map_err(failure)
 }
 pub(crate) async fn rollback(c: &Connection) -> Result<(), Failure> {
     match state(c) {

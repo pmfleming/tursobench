@@ -1,7 +1,7 @@
 use super::super::{ribbon::Action, tiling::Kind};
 use super::{
-    App, browsing, click, control, egui, fixture, frame, frame_at, label_exists, press_key, shell,
-    wait,
+    App, Value, accessible, browsing, click, click_control, control, egui, execute_and_wait,
+    fixture, frame, frame_at, label_exists, press_key, shell, visible_result, wait,
 };
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 720.0);
 /// Click the control named `name` in the frame `output` drew.
@@ -193,7 +193,7 @@ fn the_chat_expands_to_the_workspace_like_a_tile() {
 }
 
 #[test]
-fn ribbon_refreshes_its_pane_discards_deliveries_and_acts_on_the_inspected_record() {
+fn ribbon_refreshes_its_pane_stops_a_read_and_acts_on_the_inspected_record() {
     let (_dir, ctx, mut app) = browsing(
         "t",
         "id INTEGER PRIMARY KEY, v TEXT",
@@ -203,8 +203,8 @@ fn ribbon_refreshes_its_pane_discards_deliveries_and_acts_on_the_inspected_recor
     app.dispatch_action(Action::Refresh, &ctx);
     let reload = app.database.document.active;
     assert!(reload.is_some(), "Refresh reloads the rows");
-    // Discarding suppresses delivery; the statement itself still finishes.
-    app.dispatch_action(Action::Discard, &ctx);
+    // Rows the stopped read had already sent are dropped.
+    app.dispatch_action(Action::Stop, &ctx);
     assert_eq!(app.database.document.discard_ticket, reload);
     wait(&mut app, &ctx);
     assert!(app.database.document.result.rows.is_empty());
@@ -247,4 +247,32 @@ fn ribbon_refreshes_its_pane_discards_deliveries_and_acts_on_the_inspected_recor
     app.dispatch_action(Action::DeleteRecord, &ctx);
     app.dispatch_action(Action::Review, &ctx);
     assert!(app.database.document.has_drafts() && app.database.document.show_preview);
+}
+
+#[test]
+fn stop_ends_a_running_write_and_undoes_it() {
+    let (_dir, ctx, mut app) = accessible(
+        &["CREATE TABLE t(v INTEGER)", "INSERT INTO t VALUES(1)"],
+        "t",
+    );
+    assert!(!app.action_enabled(Action::Stop));
+    app.run_text(
+        "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n) INSERT INTO t SELECT x FROM n"
+            .into(),
+        None,
+    );
+    let started = std::time::Instant::now();
+    while started.elapsed() < std::time::Duration::from_millis(200) {
+        frame(&mut app, &ctx, vec![]);
+    }
+    assert!(app.executing(), "the write is still running");
+    click_control(&mut app, &ctx, "Stop");
+    wait(&mut app, &ctx);
+    assert!(
+        app.database.status.contains("changed nothing"),
+        "{}",
+        app.database.status
+    );
+    execute_and_wait(&mut app, &ctx, "SELECT count(*) FROM t");
+    assert_eq!(visible_result(&app).rows[0][0], Value::Integer(1));
 }

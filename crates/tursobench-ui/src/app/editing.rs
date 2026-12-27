@@ -623,8 +623,16 @@ impl App {
             self.database.document.drafts = None;
             self.database.document.tools.spreadsheet = Default::default();
         }
-        if self.database.commit_ticket.is_some() {
+        if let Some(ticket) = self.database.commit_ticket {
             ui.small("Committing…");
+            let stop = ui
+                .small_button("Stop")
+                .on_hover_text("Stop the commit and keep the staged edits");
+            if stop.clicked()
+                && let Some(session) = &self.database.session
+            {
+                session.cancel(ticket.request);
+            }
         }
         if self.database.uncertain_edit {
             ui.colored_label(

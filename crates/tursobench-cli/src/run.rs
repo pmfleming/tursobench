@@ -138,6 +138,12 @@ fn settings(invocation: &Invocation) -> Result<(ConnectionSettings, Duration), a
         ConnectionSettings {
             busy_timeout_ms: busy as u64,
             query_timeout_ms: statement as u64,
+            // The default protects reads; a write stops early only on request.
+            write_timeout_ms: if invocation.given("statement-timeout") {
+                statement as u64
+            } else {
+                0
+            },
         },
         Duration::from_secs(timeout as u64),
     ))

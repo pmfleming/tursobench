@@ -529,7 +529,7 @@ pub(crate) async fn import(
         ));
     }
     let c = db.connect().map_err(failure)?;
-    configure(&c, settings).await?;
+    configure(&c, settings.for_writes()).await?;
     let mut target = Target::prepare(&c, &spec.table, &spec.mapping, spec.atomic).await?;
     c.execute("BEGIN IMMEDIATE", ()).await.map_err(failure)?;
     let mut progress = Progress::default();

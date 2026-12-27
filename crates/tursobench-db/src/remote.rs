@@ -14,13 +14,15 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tursobench_core::{Access, ErrorKind, EventKind, Failure, Ticket};
+use tursobench_core::{Access, Delivery, ErrorKind, EventKind, Failure, Ticket, TransactionState};
 
 /// Remote request IDs never collide with the UI's (from 1) or the
 /// assistant's (from 2^62).
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1 << 61);
 /// Events one call may have in flight before the worker waits for the caller.
 const IN_FLIGHT: usize = 64;
+/// How long a request stopped at its timeout has to say how it ended.
+const STOPPING: Duration = Duration::from_secs(5);
 
 /// A cloneable handle; each call blocks its thread until the request's last
 /// event, a timeout, or the session closing.
@@ -40,7 +42,9 @@ impl Remote {
         self.closing.load(Ordering::Acquire)
     }
     /// Runs `operation` and returns every event it produced, the last one
-    /// last. A timeout stops a stoppable read and reports [`ErrorKind::Interrupted`].
+    /// last. At the timeout the request is stopped: a read ends, a running write
+    /// is undone, and either reports [`ErrorKind::Interrupted`]. A request that
+    /// finished first still returns its events.
     pub fn call(&self, operation: Operation, timeout: Duration) -> Result<Vec<EventKind>, Failure> {
         if matches!(operation, Operation::Assistant { .. } | Operation::Close) {
             return Err(Failure::input("This request cannot be made remotely"));
@@ -57,18 +61,13 @@ impl Remote {
         };
         let (route, events) = mpsc::sync_channel(IN_FLIGHT);
         let bytes = operation.bytes();
-        {
-            let mut pending = self.discard.requests.lock().unwrap();
-            let total = pending.values().map(|(_, b)| b).sum::<usize>();
-            if bytes > crate::COMMAND_BYTES || total.saturating_add(bytes) > crate::COMMAND_BYTES {
-                return Err(Failure {
-                    kind: ErrorKind::Busy,
-                    message: "The database queue is full; try again".into(),
-                });
-            }
-            pending.insert(request, (false, bytes));
-            self.discard.routes.lock().unwrap().insert(request, route);
+        if !self.discard.admit(request, bytes) {
+            return Err(Failure {
+                kind: ErrorKind::Busy,
+                message: "The database queue is full; try again".into(),
+            });
         }
+        self.discard.routes.lock().unwrap().insert(request, route);
         if let Err(error) = self.commands.try_send(Request { ticket, operation }) {
             self.forget(request);
             return Err(Failure {
@@ -76,36 +75,45 @@ impl Remote {
                 message: format!("The database is busy: {error}"),
             });
         }
-        let deadline = Instant::now() + timeout;
+        let mut deadline = Instant::now() + timeout;
+        let mut stopping = false;
         let mut received = Vec::new();
         loop {
             let wait = deadline.saturating_duration_since(Instant::now());
             match events.recv_timeout(wait.min(Duration::from_millis(250))) {
                 Ok((event, last)) => {
                     received.push(event.kind);
+                    if last && stopping {
+                        return finished_late(received, timeout);
+                    }
                     if last {
                         return Ok(received);
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => return Err(closed()),
-                Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
-                    // Stop the read if it is still running; late events are dropped.
-                    self.discard.discard(request);
+                Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                Err(RecvTimeoutError::Timeout) if !stopping => {
+                    // Wait on for the answer, which says what became of a write.
+                    self.discard.cancel(request);
+                    stopping = true;
+                    deadline = Instant::now() + STOPPING;
+                }
+                Err(RecvTimeoutError::Timeout) => {
                     self.discard.routes.lock().unwrap().remove(&request);
                     return Err(Failure {
-                        kind: ErrorKind::Interrupted,
+                        kind: ErrorKind::Unknown,
                         message: format!(
-                            "The database did not answer within {} s",
-                            timeout.as_secs()
+                            "{} and has not stopped yet. Inspect the database before retrying a write",
+                            unanswered(timeout)
                         ),
                     });
                 }
-                Err(RecvTimeoutError::Timeout) => {}
             }
         }
     }
     /// Closes the session from any thread: queued work is skipped, a running
-    /// read is interrupted, and waiting calls report that it closed.
+    /// statement is stopped as at a timeout, and waiting calls report that it
+    /// closed.
     pub fn close(&self) {
         if !self.closing.swap(true, Ordering::AcqRel) {
             let _ = self.commands.try_send(Request {
@@ -118,9 +126,7 @@ impl Remote {
                 operation: Operation::Close,
             });
         }
-        if let Some(active) = &*self.discard.active_read.lock().unwrap() {
-            (active.interrupt)();
-        }
+        self.discard.interrupt(|_| true);
     }
     fn forget(&self, request: u64) {
         self.discard.finished(request);
@@ -128,6 +134,32 @@ impl Remote {
     }
 }
 
+fn unanswered(timeout: Duration) -> String {
+    let seconds = timeout.as_secs();
+    format!("The database did not answer within {seconds} s")
+}
+/// The answer of a request that was asked to stop: its events if it had
+/// finished, or else what the stop left behind.
+fn finished_late(events: Vec<EventKind>, timeout: Duration) -> Result<Vec<EventKind>, Failure> {
+    let Some(EventKind::Finished(c)) = events.last() else {
+        return Ok(events);
+    };
+    if c.error.is_none() && c.delivery != Delivery::Discarded {
+        return Ok(events);
+    }
+    if c.transaction == TransactionState::Unknown {
+        return Ok(events);
+    }
+    let kept = if c.changed > 0 {
+        format!("; {} changes made before then are kept", c.changed)
+    } else {
+        String::new()
+    };
+    Err(Failure {
+        kind: ErrorKind::Interrupted,
+        message: format!("{} and was stopped{kept}", unanswered(timeout)),
+    })
+}
 fn closed() -> Failure {
     Failure {
         kind: ErrorKind::Interrupted,

@@ -33,9 +33,8 @@ resize the adjacent tiles; a vertical divider resizes the two columns beside it.
   Table data selector. Minimized headers retain their tile names. Table selection
   and record navigation remain visible. Restore all tiles sits beside
   minimize/expand and appears only when a tile is minimized or expanded; review appears in Data and
-  Record when their rows have staged edits. The labelled Discard results control
-  appears only for an active request; it suppresses delivery without stopping SQL
-  execution. Fixed tiles have no close buttons. Tooltips, shortcuts and accessible
+  Record when their rows have staged edits. Stop appears only for an
+  active request and ends the running statement, writes included. Fixed tiles have no close buttons. Tooltips, shortcuts and accessible
   names remain available.
 - The SQL ribbon includes a Results group for copying, exporting, fitting and
   selecting result columns, and inspecting the selected result record. These

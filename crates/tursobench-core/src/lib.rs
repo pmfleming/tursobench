@@ -145,13 +145,27 @@ pub struct Ticket {
 #[derive(Debug, Clone, Copy)]
 pub struct ConnectionSettings {
     pub busy_timeout_ms: u64,
+    /// How long a read may run; zero disables it.
     pub query_timeout_ms: u64,
+    /// The same for writes and for exports, imports and maintenance, which
+    /// are asked for by name and can be stopped; zero, the default, is no limit.
+    pub write_timeout_ms: u64,
+}
+impl ConnectionSettings {
+    /// These settings for a connection that runs only work of the second kind.
+    pub fn for_writes(self) -> Self {
+        Self {
+            query_timeout_ms: self.write_timeout_ms,
+            ..self
+        }
+    }
 }
 impl Default for ConnectionSettings {
     fn default() -> Self {
         Self {
             busy_timeout_ms: 250,
             query_timeout_ms: 30_000,
+            write_timeout_ms: 0,
         }
     }
 }

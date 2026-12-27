@@ -182,7 +182,8 @@ committed data only and never join a transaction open in the app's editor.
 If the app lets go between the question and the command, the CLI opens the
 file itself. `--standalone` never asks the app; while the app holds the file
 it is then busy (exit 3). An interrupted CLI stops waiting, but a command the
-app is already running continues until it ends or reaches `--timeout`.
+app is already running continues until it ends or reaches `--timeout`. At
+`--timeout` the running statement is stopped, writes included, and undone.
 
 Leftover sockets of apps that have exited are removed when found.
 
@@ -937,9 +938,9 @@ Example: `tursobench-cli sensitive app.db off`
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--format <format>` |  | Output format. Default: table on a terminal, json otherwise. csv, tsv, typed (lossless typed JSONL) and sql (INSERT statements) need a row result |
-| `--timeout <seconds>` | 60 | How long to wait for the database to answer each request |
+| `--timeout <seconds>` | 60 | How long to wait for the database to answer each request; a statement still running is stopped, and a write undone |
 | `--busy-timeout <ms>` | 250 | How long a locked database is retried (0-5000 ms) |
-| `--statement-timeout <ms>` | 30000 | Stop a statement after this long (0 disables; at most 3600000) |
+| `--statement-timeout <ms>` | 30000 | Stop a statement after this long (0 disables; at most 3600000). A write is limited only when this is given |
 | `--standalone` |  | Never hand the command to a running TursoBench; open the file directly (busy while the app has it open) |
 | `--help` |  | Show this command's help |
 

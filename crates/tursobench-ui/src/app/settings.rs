@@ -570,7 +570,7 @@ impl Limit {
             },
             Self::Deadline => LimitSlider {
                 label: "Deadline",
-                tooltip: "Statement deadline after reopen; far left disables. Prior committed work is not rolled back.",
+                tooltip: "How long a read may run, after reopening; far left disables. Writes run until they finish or you stop them.",
                 reopen: true,
                 range: 0..=3_600_000,
                 smallest: 100.0,

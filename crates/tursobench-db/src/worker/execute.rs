@@ -1,14 +1,16 @@
 //! Single-statement execution with retention and delivery budgets.
 use super::Output;
 use crate::{
-    connection::{columns, failure, from_engine, params, state},
+    Stop,
+    connection::{columns, failure, from_engine, limit, params, state},
     sql,
     values::Depot,
 };
 use std::time::Instant;
 use turso::Connection;
 use tursobench_core::{
-    Access, Bindings, Budget, Completion, Delivery, EventKind, Failure, Ticket, Value,
+    Access, Bindings, Budget, Completion, ConnectionSettings, Delivery, ErrorKind, EventKind,
+    Failure, Ticket, TransactionState, Value,
 };
 
 /// Rows, bytes and cell bytes one result may retain regardless of budget.
@@ -44,6 +46,7 @@ impl<'a> Query<'a> {
 pub(super) struct ExecutionContext<'a> {
     pub(super) out: &'a Output,
     pub(super) access: Access,
+    pub(super) settings: ConnectionSettings,
     pub(super) depot: &'a mut Depot,
     pub(super) tail: bool,
 }
@@ -204,6 +207,23 @@ fn validate(sql: &str, access: Access, parameters: &Bindings) -> Result<(), Fail
     sql::validate_parameters(sql, parameters)
 }
 
+/// Says what became of a statement the engine interrupted, which it always
+/// undoes whole.
+fn stopped(c: &Connection, cancelled: bool, limit_ms: u64) -> Failure {
+    let cause = if cancelled || limit_ms == 0 {
+        "Stopped".into()
+    } else {
+        format!("Stopped at the {} s limit", limit_ms as f64 / 1000.0)
+    };
+    let kept = match state(c) {
+        TransactionState::Active => "; earlier work in the open transaction is kept",
+        TransactionState::Autocommit | TransactionState::Unknown => "",
+    };
+    Failure {
+        kind: ErrorKind::Interrupted,
+        message: format!("{cause}. The statement changed nothing{kept}."),
+    }
+}
 pub(super) async fn execute(
     ticket: Ticket,
     query: Query<'_>,
@@ -218,12 +238,19 @@ pub(super) async fn execute(
     let ExecutionContext {
         out,
         access,
+        settings,
         depot,
         tail,
     } = context;
     let started = Instant::now();
-    let stoppable = sql::stoppable_read(&sql);
-    let read = stoppable.then(|| out.discard.interruptible(ticket.request, c));
+    let stop = sql::stop(&sql);
+    let stoppable = stop == Stop::OnDiscard;
+    let limit_ms = if stoppable {
+        settings.query_timeout_ms
+    } else {
+        settings.write_timeout_ms
+    };
+    let running = out.discard.interruptible(ticket.request, c, stop);
     let mut completion = Completion {
         page_has_more: budget.page.then_some(false),
         ..Completion::new(state(c))
@@ -236,6 +263,7 @@ pub(super) async fn execute(
             return Ok(());
         }
         validate(&sql, access, &parameters)?;
+        limit(c, limit_ms)?;
         let mut stmt = c.prepare(&sql).await.map_err(failure)?;
         let columns = columns(&stmt)
             .ok_or_else(|| Failure::input("Result metadata exceeds display budget"))?;
@@ -244,6 +272,9 @@ pub(super) async fn execute(
         if stoppable && out.discarded(ticket) {
             completion.delivery = Delivery::Discarded;
             return Ok(());
+        }
+        if out.cancelled(ticket) {
+            return Err(stopped(c, true, limit_ms));
         }
         let mut rows = stmt.query(parameters).await.map_err(failure)?;
         delivery.drain(&mut rows, depot, &mut completion).await?;
@@ -254,10 +285,18 @@ pub(super) async fn execute(
         Ok::<(), Failure>(())
     }
     .await;
-    drop(read);
+    drop(running);
+    let result = result.and(limit(c, settings.query_timeout_ms));
     delivery.finish();
     completion.elapsed_ms = elapsed_ms(started);
-    completion.error = result.err();
+    let cancelled = out.cancelled(ticket);
+    let expired = limit_ms > 0 && completion.elapsed_ms >= limit_ms;
+    completion.error = result.err().map(|error| match error.kind {
+        ErrorKind::Interrupted => stopped(c, cancelled, limit_ms),
+        // How the engine reports an interrupt that lands inside a trigger.
+        ErrorKind::Busy if cancelled || expired => stopped(c, cancelled, limit_ms),
+        _ => error,
+    });
     completion.transaction = state(c);
     if out.discarded(ticket) {
         completion.delivery = Delivery::Discarded;

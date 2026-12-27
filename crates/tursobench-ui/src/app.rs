@@ -256,6 +256,7 @@ impl App {
             ConnectionSettings {
                 busy_timeout_ms: limits.busy_timeout_ms,
                 query_timeout_ms: limits.query_timeout_ms,
+                ..Default::default()
             },
             move || wake.request_repaint(),
         ) {
@@ -526,7 +527,8 @@ impl App {
         if let Some(s) = &self.database.session {
             s.close();
             self.database.closing = true;
-            self.database.status = "Waiting for execution and explicit transaction cleanup…".into();
+            self.database.status =
+                "Closing after the running statement finishes; Stop ends it now…".into();
         }
     }
     pub fn render(&mut self, ui: &mut egui::Ui) {

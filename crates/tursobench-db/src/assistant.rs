@@ -86,13 +86,8 @@ impl Handle {
         let (reply, answer) = mpsc::sync_channel(1);
         let operation = Operation::Assistant { tool, reply };
         let bytes = operation.bytes();
-        {
-            let mut pending = self.discard.requests.lock().unwrap();
-            let total = pending.values().map(|(_, b)| b).sum::<usize>();
-            if total.saturating_add(bytes) > crate::COMMAND_BYTES {
-                return Err(Failure::input("The database queue is full; try again"));
-            }
-            pending.insert(request, (false, bytes));
+        if !self.discard.admit(request, bytes) {
+            return Err(Failure::input("The database queue is full; try again"));
         }
         if let Err(error) = self.commands.try_send(Request { ticket, operation }) {
             self.discard.finished(request);
@@ -257,7 +252,7 @@ impl Tool {
             Tool::Describe(name) => describe(c, &name).await,
             Tool::Query { sql, rows, bytes } => {
                 validate(&sql)?;
-                let _read = discard.interruptible(request, c);
+                let _read = discard.interruptible(request, c, crate::Stop::OnDiscard);
                 let budget = (rows.clamp(1, MOST_ROWS), bytes.clamp(MAX_BYTES, MOST_BYTES));
                 query(c, &sql, request, discard, budget).await
             }

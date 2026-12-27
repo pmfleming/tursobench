@@ -6,7 +6,7 @@ use super::{
 use eframe::egui;
 use tursobench_core::TransactionState;
 
-const DISCARD_HINT: &str = "Suppress incoming results only. SQL execution and writes continue; this does not roll back changes.";
+const STOP_HINT: &str = "Stop the running statement. A stopped write changes nothing; statements that already finished keep their changes.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
@@ -45,7 +45,7 @@ pub(super) enum Action {
     Begin,
     Commit,
     Rollback,
-    Discard,
+    Stop,
 }
 impl App {
     pub(super) fn executing(&self) -> bool {
@@ -84,7 +84,7 @@ impl App {
                 self.database.document.inspect.is_some()
             }
             Action::CopyRows | Action::Export => !self.database.document.result.columns.is_empty(),
-            Action::Discard => {
+            Action::Stop => {
                 self.database.document.active.is_some()
                     || self
                         .database
@@ -164,7 +164,7 @@ impl App {
             Action::Begin => self.run_transaction("BEGIN"),
             Action::Commit => self.run_transaction("COMMIT"),
             Action::Rollback => self.run_transaction("ROLLBACK"),
-            Action::Discard => self.discard_results(),
+            Action::Stop => self.stop_statement(),
         }
     }
     /// Refresh what the active pane shows: the schema for the map, the
@@ -214,9 +214,8 @@ impl App {
             _ => self.stage_delete(row),
         }
     }
-    /// Stop delivering the running result of this document, or of a result
-    /// tile it feeds; the statement itself keeps running.
-    fn discard_results(&mut self) {
+    /// Stops what this document is running, or what a result tile it feeds is.
+    fn stop_statement(&mut self) {
         let focus = self.database.workspace.focused;
         let current = self.database.document.id;
         let target = if self.database.document.active.is_some() {
@@ -235,10 +234,10 @@ impl App {
         if let (Some(session), Some(ticket)) =
             (&self.database.session, self.database.document.active)
         {
-            session.discard_results(ticket.request);
+            session.cancel(ticket.request);
             self.database.document.discard_ticket = Some(ticket);
             self.database.document.result.rows.clear();
-            self.database.status = "Result delivery suppressed; SQL execution continues. This does not roll back writes.".into();
+            self.database.status = "Stopping…".into();
         }
         self.switch_document(focus);
     }
@@ -482,16 +481,12 @@ impl App {
             self.ribbon_action(ui, Action::Review, Icon::ReviewEdits, "Review staged edits");
         }
         if available
-            && self.action_enabled(Action::Discard)
-            && ui
-                .add(
-                    egui::Button::new("Discard results")
-                        .min_size(egui::vec2(0.0, icons::RIBBON_BUTTON_SIZE)),
-                )
-                .on_hover_text(DISCARD_HINT)
+            && self.action_enabled(Action::Stop)
+            && icons::ribbon_button(ui, Icon::Stop, "Stop", "", None)
+                .on_hover_text(STOP_HINT)
                 .clicked()
         {
-            self.dispatch_action(Action::Discard, ui.ctx());
+            self.dispatch_action(Action::Stop, ui.ctx());
         }
     }
 

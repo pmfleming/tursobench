@@ -1,15 +1,23 @@
 use crate::{
+    DeliveryControl, Stop,
     browse::describe,
     connection::{configure, failure, rollback, to_engine},
 };
 use turso::params_from_iter;
 use tursobench_core::{Access, CommitOutcome, ConnectionSettings, DraftBatch, ErrorKind, Failure};
 
+/// Lets a commit be stopped until every edit is applied; the transaction's own
+/// end is never interrupted, so its outcome stays known.
+pub(crate) struct Cancel<'a> {
+    pub(crate) control: &'a DeliveryControl,
+    pub(crate) request: u64,
+}
 pub(crate) async fn commit(
     db: &turso::Database,
     access: Access,
     settings: ConnectionSettings,
     batch: DraftBatch,
+    cancel: Cancel<'_>,
 ) -> CommitOutcome {
     if access != Access::ReadWrite {
         return CommitOutcome::Rejected(Failure {
@@ -25,21 +33,33 @@ pub(crate) async fn commit(
         Ok(c) => c,
         Err(e) => return CommitOutcome::Rejected(failure(e)),
     };
-    if let Err(e) = configure(&c, settings).await {
+    if let Err(e) = configure(&c, settings.for_writes()).await {
         return CommitOutcome::Rejected(e);
     }
     if let Err(e) = c.execute("BEGIN IMMEDIATE", ()).await {
         return CommitOutcome::Rejected(failure(e));
     }
+    let running = cancel
+        .control
+        .interruptible(cancel.request, &c, Stop::OnCancel);
     let result = async {
         let current = describe(&c, &batch.table.name).await?;
         if current != batch.table { return Err(Failure { kind: ErrorKind::Conflict, message: "Table schema changed; reload before editing".into() }); }
         for (index, statement) in statements.into_iter().enumerate() {
+            if cancel.control.cancelled(cancel.request) { return Err(stopped()); }
             let count = c.execute(&statement.sql, params_from_iter(statement.parameters.into_iter().map(to_engine).collect::<Result<Vec<_>,_>>()?)).await.map_err(failure)?;
             if count != 1 { return Err(Failure { kind: ErrorKind::Conflict, message: format!("Operation {} affected {count} rows instead of 1; original row changed or identity is ambiguous", index + 1) }); }
         }
         Ok::<(), Failure>(())
     }.await;
+    drop(running);
+    let result = result.map_err(|e| match e.kind {
+        // The engine calls an interrupt inside a trigger Busy.
+        ErrorKind::Interrupted | ErrorKind::Busy if cancel.control.cancelled(cancel.request) => {
+            stopped()
+        }
+        _ => e,
+    });
     finish(
         result,
         batch.edits.len(),
@@ -49,6 +69,12 @@ pub(crate) async fn commit(
     .await
 }
 
+fn stopped() -> Failure {
+    Failure {
+        kind: ErrorKind::Interrupted,
+        message: "Stopped before the commit; none of the staged edits were saved".into(),
+    }
+}
 /// Resolve only the transaction boundary. Futures make failures deterministic in
 /// tests without adding fault flags or replacing the database engine.
 async fn finish(
