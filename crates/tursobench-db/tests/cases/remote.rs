@@ -1,6 +1,6 @@
 use crate::common::{self, Client};
 use std::time::Duration;
-use tursobench_core::{Access, Bindings, Budget, ErrorKind, EventKind, Value};
+use tursobench_core::{Access, Bindings, Budget, ErrorKind, EventKind, TransactionState, Value};
 use tursobench_db::Operation;
 
 const WAIT: Duration = Duration::from_secs(30);
@@ -164,5 +164,51 @@ fn a_write_past_its_timeout_is_undone_before_the_caller_is_told() {
     assert_eq!(failure.kind, ErrorKind::Interrupted, "{failure}");
     assert!(failure.message.contains("was stopped"), "{failure}");
     assert_eq!(client.count("notes"), 2);
+    client.close();
+}
+
+/// Timeouts that land before, during and after a short write: the answer must
+/// say what happened to it.
+#[test]
+fn a_timeout_near_the_end_of_a_write_reports_what_happened() {
+    let (_dir, path) = fixture();
+    let mut client = Client::open(&path, Access::ReadWrite);
+    let remote = client.session.remote();
+    let (mut kept, mut stopped) = (0, 0);
+    for step in 0..120 {
+        let before = client.count("notes");
+        let insert = "INSERT INTO notes(body) VALUES('x')";
+        let write = match step % 3 {
+            0 => common::execute(insert, Budget::default()),
+            1 => common::script(&format!("{insert}; {insert}"), true),
+            _ => {
+                client.sql("BEGIN");
+                client.sql(insert);
+                common::execute("COMMIT", Budget::default())
+            }
+        };
+        let answer = remote.call(write, Duration::from_micros(step * 15));
+        if answer.is_err() && client.count("notes") == before {
+            stopped += 1;
+        }
+        let state = client.query("SELECT 1", vec![]).completion.unwrap();
+        if state.transaction == TransactionState::Active {
+            assert!(answer.is_err(), "the commit did not happen");
+            client.sql("ROLLBACK");
+        }
+        let changed = client.count("notes") > before;
+        match answer {
+            Ok(events) => {
+                assert!(finished(&events).error.is_none());
+                assert!(changed, "step {step} was reported as done: {events:?}");
+                kept += 1;
+            }
+            Err(failure) => {
+                assert_eq!(failure.kind, ErrorKind::Interrupted, "{failure}");
+                assert!(!changed, "step {step} was reported as stopped");
+            }
+        }
+    }
+    assert!(kept > 0, "stopped {stopped}");
     client.close();
 }

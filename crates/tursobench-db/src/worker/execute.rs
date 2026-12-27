@@ -300,8 +300,13 @@ pub(super) async fn execute(
         ErrorKind::Busy if cancelled || expired => stopped(c, cancelled, limit_ms),
         _ => out.explained(error),
     });
+    if cancelled && completion.error.is_none() && completion.delivery == Delivery::Discarded {
+        // A read ends quietly when nobody wants its rows; a stop is reported.
+        completion.error = stoppable.then(|| stopped(c, true, limit_ms));
+    }
     completion.transaction = state(c);
-    if out.discarded(ticket) {
+    // A statement without rows that ran to its end had nothing to discard.
+    if out.discarded(ticket) && (stoppable || completion.rows_seen > 0) {
         completion.delivery = Delivery::Discarded;
     }
     completion

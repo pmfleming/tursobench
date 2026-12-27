@@ -84,6 +84,14 @@ fn fold(summary: &mut Completion, completion: &Completion) {
     }
     summary.error = completion.error.clone();
 }
+/// Why a script ended early although no statement failed.
+fn stopped(ran: usize, total: usize, undone: bool) -> Failure {
+    let changes = if undone { "undone" } else { "kept" };
+    Failure {
+        kind: ErrorKind::Interrupted,
+        message: format!("Stopped after {ran} of {total} statements; their changes are {changes}"),
+    }
+}
 fn unknown(summary: &mut Completion, message: String) {
     summary.transaction = TransactionState::Unknown;
     summary.error = Some(Failure {
@@ -113,6 +121,10 @@ impl Worker<'_> {
         let mut summary = Completion::new(self.transaction());
         if self.output.discarded(ticket) {
             summary.delivery = Delivery::Discarded;
+            summary.error = self
+                .output
+                .cancelled(ticket)
+                .then(|| stopped(0, statements.len(), true));
             return Ok(EventKind::Finished(summary));
         }
         if atomic {
@@ -126,6 +138,8 @@ impl Worker<'_> {
             self.check_schema(expected).await?;
         }
         let mut retained = Retained::default();
+        let total = statements.len();
+        let mut ran = 0;
         for (index, statement) in statements.into_iter().enumerate() {
             let bindings = bindings(&parameters, &statement);
             let query = Query::new(self.editor, statement, bindings, retained.budget(budget));
@@ -133,6 +147,7 @@ impl Worker<'_> {
             retained.keep(&mut result);
             fold(&mut summary, &result.completion);
             self.output.send(ticket, EventKind::ScriptResult(result));
+            ran += 1;
             if summary.error.is_some() || self.output.discarded(ticket) {
                 break;
             }
@@ -141,6 +156,11 @@ impl Worker<'_> {
         let rolled_back = atomic && self.end_atomic(ticket, &mut summary, discarded).await;
         if discarded {
             summary.delivery = Delivery::Discarded;
+        }
+        if self.output.cancelled(ticket) && (rolled_back || ran < total) {
+            summary
+                .error
+                .get_or_insert_with(|| stopped(ran, total, rolled_back));
         }
         self.uncertain |= summary.transaction == TransactionState::Unknown;
         summary.elapsed_ms = elapsed_ms(started);

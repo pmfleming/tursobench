@@ -14,7 +14,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tursobench_core::{Access, Delivery, ErrorKind, EventKind, Failure, Ticket, TransactionState};
+use tursobench_core::{Access, ErrorKind, EventKind, Failure, Ticket, TransactionState};
 
 /// Remote request IDs never collide with the UI's (from 1) or the
 /// assistant's (from 2^62).
@@ -138,16 +138,17 @@ fn unanswered(timeout: Duration) -> String {
     let seconds = timeout.as_secs();
     format!("The database did not answer within {seconds} s")
 }
-/// The answer of a request that was asked to stop: its events if it had
-/// finished, or else what the stop left behind.
+/// The answer of a request that was asked to stop: its events if it finished
+/// or failed by itself, or else what the stop left behind.
 fn finished_late(events: Vec<EventKind>, timeout: Duration) -> Result<Vec<EventKind>, Failure> {
     let Some(EventKind::Finished(c)) = events.last() else {
         return Ok(events);
     };
-    if c.error.is_none() && c.delivery != Delivery::Discarded {
-        return Ok(events);
-    }
-    if c.transaction == TransactionState::Unknown {
+    let stopped = c
+        .error
+        .as_ref()
+        .is_some_and(|e| e.kind == ErrorKind::Interrupted);
+    if !stopped || c.transaction == TransactionState::Unknown {
         return Ok(events);
     }
     let kept = if c.changed > 0 {
