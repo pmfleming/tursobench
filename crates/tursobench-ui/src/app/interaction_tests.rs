@@ -53,7 +53,7 @@ fn wait(app: &mut App, ctx: &egui::Context) {
         let d = &a.database;
         d.ready
             && !d.closing
-            && d.document.active.is_none()
+            && !a.executing()
             && d.document.tools.pages.pending.is_none()
             && d.document.tools.context.pending.is_none()
             && d.catalog_ticket.is_none()
