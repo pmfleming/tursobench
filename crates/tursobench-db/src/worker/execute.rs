@@ -210,6 +210,24 @@ fn validate(sql: &str, access: Access, parameters: &Bindings) -> Result<(), Fail
     sql::validate_parameters(sql, parameters)
 }
 
+/// How long a statement may run; zero is for as long as it takes.
+fn limit_ms(stop: Stop, check: bool, settings: ConnectionSettings) -> u64 {
+    match stop {
+        // A limit would leave the end of a transaction in doubt.
+        Stop::Never => 0,
+        Stop::OnDiscard if !check => settings.query_timeout_ms,
+        Stop::OnDiscard | Stop::OnCancel => settings.write_timeout_ms,
+    }
+}
+/// Whether `error` is an interrupt, which the engine reports as a locked
+/// database when it lands inside a trigger; `expected` is whether one was due.
+fn interrupted(error: &Failure, expected: bool) -> bool {
+    match error.kind {
+        ErrorKind::Interrupted => true,
+        ErrorKind::Busy => expected,
+        _ => false,
+    }
+}
 /// Says what became of a statement the engine interrupted, which it always
 /// undoes whole.
 fn stopped(c: &Connection, cancelled: bool, limit_ms: u64) -> Failure {
@@ -249,12 +267,7 @@ pub(super) async fn execute(
     let started = Instant::now();
     let stop = sql::stop(&sql);
     let stoppable = stop == Stop::OnDiscard;
-    let limit_ms = match stop {
-        // A limit would leave the end of a transaction in doubt.
-        Stop::Never => 0,
-        Stop::OnDiscard if !check && !sql::is_check(&sql) => settings.query_timeout_ms,
-        Stop::OnDiscard | Stop::OnCancel => settings.write_timeout_ms,
-    };
+    let limit_ms = limit_ms(stop, check || sql::is_check(&sql), settings);
     let running = out.discard.interruptible(ticket.request, c, stop);
     let mut completion = Completion {
         page_has_more: budget.page.then_some(false),
@@ -299,16 +312,15 @@ pub(super) async fn execute(
     completion.elapsed_ms = elapsed_ms(started);
     let cancelled = out.cancelled(ticket);
     let expired = limit_ms > 0 && completion.elapsed_ms >= limit_ms;
-    completion.error = result.err().map(|error| match error.kind {
-        ErrorKind::Interrupted => stopped(c, cancelled, limit_ms),
-        // How the engine reports an interrupt that lands inside a trigger.
-        ErrorKind::Busy if cancelled || expired => stopped(c, cancelled, limit_ms),
-        _ => out.explained(error),
-    });
-    if cancelled && completion.error.is_none() && completion.delivery == Delivery::Discarded {
+    completion.error = match result {
+        Err(e) if interrupted(&e, cancelled || expired) => Some(stopped(c, cancelled, limit_ms)),
+        Err(e) => Some(out.explained(e)),
         // A read ends quietly when nobody wants its rows; a stop is reported.
-        completion.error = stoppable.then(|| stopped(c, true, limit_ms));
-    }
+        Ok(()) if cancelled && stoppable && completion.delivery == Delivery::Discarded => {
+            Some(stopped(c, true, limit_ms))
+        }
+        Ok(()) => None,
+    };
     completion.transaction = state(c);
     // A statement without rows that ran to its end had nothing to discard.
     if out.discarded(ticket) && (stoppable || completion.rows_seen > 0) {

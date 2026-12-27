@@ -571,31 +571,25 @@ impl Store {
     /// The latest sessions on `database`, newest first.
     pub fn sessions(&self, database: &str, limit: i64) -> Result<Vec<Session>, String> {
         self.read(async |c| {
-            let mut rows = c
-                .query(
-                    "SELECT s.id, s.database, s.caller, s.started_ms, s.last_ms, \
+            let sql = "SELECT s.id, s.database, s.caller, s.started_ms, s.last_ms, \
                      (SELECT count(*) FROM actions a WHERE a.session = s.id), \
                      (SELECT count(*) FROM actions a WHERE a.session = s.id AND a.state IN ('failed','rejected','expired','interrupted')), \
                      (SELECT count(*) FROM actions a WHERE a.session = s.id AND a.state IN ('running','pending')) \
-                     FROM sessions s WHERE s.database = ?1 ORDER BY s.last_ms DESC, s.id DESC LIMIT ?2",
-                    vec![Value::Text(database.into()), int(limit)],
-                )
-                .await
-                .map_err(error)?;
-            let mut out = vec![];
-            while let Some(row) = rows.next().await.map_err(error)? {
-                out.push(Session {
-                    id: get_int(&row, 0)?,
-                    database: get_text(&row, 1)?,
-                    caller: get_text(&row, 2)?,
-                    started_ms: get_int(&row, 3)?,
-                    last_ms: get_int(&row, 4)?,
-                    actions: get_int(&row, 5)?,
-                    failed: get_int(&row, 6)?,
-                    open: get_int(&row, 7)?,
-                });
-            }
-            Ok(out)
+                     FROM sessions s WHERE s.database = ?1 ORDER BY s.last_ms DESC, s.id DESC LIMIT ?2";
+            let params = vec![Value::Text(database.into()), int(limit)];
+            all(c, sql, params, |row| {
+                Ok(Session {
+                    id: get_int(row, 0)?,
+                    database: get_text(row, 1)?,
+                    caller: get_text(row, 2)?,
+                    started_ms: get_int(row, 3)?,
+                    last_ms: get_int(row, 4)?,
+                    actions: get_int(row, 5)?,
+                    failed: get_int(row, 6)?,
+                    open: get_int(row, 7)?,
+                })
+            })
+            .await
         })
     }
     /// One session's actions in order. A running action whose process has
@@ -605,22 +599,17 @@ impl Store {
             let sql = format!(
                 "SELECT {ACTION_COLUMNS} FROM actions WHERE session = ?1 ORDER BY id LIMIT {MAX_ACTIONS}"
             );
-            let mut rows = c.query(&sql, vec![int(session)]).await.map_err(error)?;
-            let mut out = vec![];
-            while let Some(row) = rows.next().await.map_err(error)? {
-                out.push(action(&row)?);
-            }
-            Ok(out)
+            all(c, &sql, vec![int(session)], action).await
         })
     }
     pub fn action(&self, id: i64) -> Result<Option<Action>, String> {
         self.read(async |c| {
             let sql = format!("SELECT {ACTION_COLUMNS} FROM actions WHERE id = ?1");
-            let mut rows = c.query(&sql, vec![int(id)]).await.map_err(error)?;
-            match rows.next().await.map_err(error)? {
-                Some(row) => action(&row).map(Some),
-                None => Ok(None),
-            }
+            scalar_row(c, &sql, vec![int(id)])
+                .await?
+                .as_ref()
+                .map(action)
+                .transpose()
         })
     }
 
@@ -679,23 +668,18 @@ impl Store {
             let sql = format!(
                 "SELECT {APPROVAL_COLUMNS} FROM approvals WHERE state = 'pending' AND (?1 IS NULL OR database = ?1) ORDER BY id"
             );
-            let mut rows = c.query(&sql, vec![text(database)]).await.map_err(error)?;
-            let mut out = vec![];
-            while let Some(row) = rows.next().await.map_err(error)? {
-                out.push(approval(&row)?);
-            }
-            Ok(out)
+            all(c, &sql, vec![text(database)], approval).await
         })
     }
     pub fn approval(&self, id: i64) -> Result<Option<Approval>, String> {
         self.expire()?;
         self.read(async |c| {
             let sql = format!("SELECT {APPROVAL_COLUMNS} FROM approvals WHERE id = ?1");
-            let mut rows = c.query(&sql, vec![int(id)]).await.map_err(error)?;
-            match rows.next().await.map_err(error)? {
-                Some(row) => approval(&row).map(Some),
-                None => Ok(None),
-            }
+            scalar_row(c, &sql, vec![int(id)])
+                .await?
+                .as_ref()
+                .map(approval)
+                .transpose()
         })
     }
     /// Approves or rejects a pending request. A terminal may not answer a
@@ -957,6 +941,20 @@ async fn initialize(c: &Connection, created: bool) -> Result<(), String> {
             Err(e)
         }
     }
+}
+/// Every row `sql` returns, as `read` makes of it.
+async fn all<T>(
+    c: &Connection,
+    sql: &str,
+    params: Vec<Value>,
+    read: impl Fn(&turso::Row) -> Result<T, String>,
+) -> Result<Vec<T>, String> {
+    let mut rows = c.query(sql, params).await.map_err(error)?;
+    let mut out = vec![];
+    while let Some(row) = rows.next().await.map_err(error)? {
+        out.push(read(&row)?);
+    }
+    Ok(out)
 }
 async fn scalar_row(
     c: &Connection,

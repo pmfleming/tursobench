@@ -251,6 +251,12 @@ fn worker(path: PathBuf, inbox: Receiver<Request>, outbox: Sender<Reply>, wake: 
     let mut store: Option<Store> = None;
     let mut revision = None;
     let mut checked = Instant::now() - POLL;
+    // False once the app has gone.
+    let send = |reply| {
+        let sent = outbox.send(reply).is_ok();
+        wake();
+        sent
+    };
     loop {
         let request = match inbox.recv_timeout(POLL.saturating_sub(checked.elapsed())) {
             Ok(request) => Some(request),
@@ -261,35 +267,23 @@ fn worker(path: PathBuf, inbox: Receiver<Request>, outbox: Sender<Reply>, wake: 
         // it, never just by starting the app.
         let creating = matches!(request, Some(Request::SetSensitive { .. }));
         if store.is_none() && (creating || path.exists()) {
-            match Store::open(&path) {
-                Ok(s) => store = Some(s),
-                Err(e) => {
-                    let _ = outbox.send(Reply::Failed(e));
-                    wake();
-                }
-            }
+            store = Store::open(&path).map_err(|e| send(Reply::Failed(e))).ok();
         }
-        if let Some(request) = request {
-            let reply = match &store {
-                Some(store) => answer(store, request),
-                None => empty(request),
-            };
-            if outbox.send(reply).is_err() {
-                return;
-            }
-            wake();
+        let reply = request.map(|request| match &store {
+            Some(store) => answer(store, request),
+            None => empty(request),
+        });
+        if reply.is_some_and(|reply| !send(reply)) {
+            return;
         }
         if checked.elapsed() >= POLL {
             checked = Instant::now();
-            if let Some(store) = &store
-                && let Ok(now) = store.revision()
-                && revision != Some(now)
-            {
-                revision = Some(now);
-                if outbox.send(Reply::Revision(now)).is_err() {
+            let now = store.as_ref().and_then(|s| s.revision().ok());
+            if now.is_some() && now != revision {
+                revision = now;
+                if !now.is_some_and(|now| send(Reply::Revision(now))) {
                     return;
                 }
-                wake();
             }
         }
     }

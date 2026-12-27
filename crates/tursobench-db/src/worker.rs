@@ -94,7 +94,7 @@ impl Output {
         match &self.skipped {
             None => Ok(()),
             Some(name) => Err(Failure::input(format!(
-                "Turso cannot check this database, because it has no module for the virtual                  table “{name}” and skips part of the schema. Check it with SQLite."
+                "Turso cannot check this database, because it has no module for the virtual table “{name}” and skips part of the schema. Check it with SQLite."
             ))),
         }
     }
@@ -103,58 +103,51 @@ impl Output {
     }
     /// A routed request's events go to its caller; the rest to the stream.
     fn deliver(&self, ticket: Ticket, kind: EventKind, last: bool) -> bool {
-        let route = self
-            .discard
-            .routes
-            .lock()
-            .unwrap()
-            .get(&ticket.request)
-            .cloned();
+        let event = Event { ticket, kind };
+        let routes = || self.discard.routes.lock().unwrap();
+        let route = routes().get(&ticket.request).cloned();
         if let Some(route) = route {
-            let mut message = (Event { ticket, kind }, last);
-            loop {
-                match route.try_send(message) {
-                    // A disconnected caller timed out and left; nothing waits.
-                    Ok(()) | Err(TrySendError::Disconnected(_)) => break,
-                    Err(TrySendError::Full(m)) => {
-                        if self.discarded(ticket) {
-                            break;
-                        }
-                        message = m;
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                }
-            }
+            self.answer(&route, event, last);
             if last {
-                self.discard.routes.lock().unwrap().remove(&ticket.request);
+                routes().remove(&ticket.request);
             }
             return true;
         }
-        let discardable = matches!(kind, EventKind::Rows(_) | EventKind::Columns(_));
-        if discardable && self.discarded(ticket) {
-            return true;
+        self.publish(event)
+    }
+    /// Waits for room in `route`, unless its caller has left or gives up.
+    fn answer(&self, route: &SyncSender<(Event, bool)>, event: Event, last: bool) {
+        let mut message = (event, last);
+        while let Err(TrySendError::Full(unsent)) = route.try_send(message) {
+            if self.discarded(unsent.0.ticket) {
+                return;
+            }
+            message = unsent;
+            std::thread::sleep(Duration::from_millis(2));
         }
-        if let Some(events) = &self.capture {
-            events.lock().unwrap().push(Event { ticket, kind });
-            return true;
-        }
-        let mut event = Event { ticket, kind };
+    }
+    /// Waits for room in the session's stream, dropping results nobody wants;
+    /// false once the session's owner has gone.
+    fn publish(&self, mut event: Event) -> bool {
+        let discardable = matches!(event.kind, EventKind::Rows(_) | EventKind::Columns(_));
         loop {
-            if discardable && self.discarded(ticket) {
+            if discardable && self.discarded(event.ticket) {
                 return true;
             }
-            match self.tx.try_send(event) {
-                Ok(()) => {
-                    (self.wake)();
-                    return true;
-                }
-                Err(TrySendError::Disconnected(_)) => return false,
-                Err(TrySendError::Full(e)) => {
-                    event = e;
-                    (self.wake)();
-                    std::thread::sleep(Duration::from_millis(2));
-                }
+            if let Some(events) = &self.capture {
+                events.lock().unwrap().push(event);
+                return true;
             }
+            let sent = self.tx.try_send(event);
+            if !matches!(sent, Err(TrySendError::Disconnected(_))) {
+                (self.wake)();
+            }
+            match sent {
+                Ok(()) => return true,
+                Err(TrySendError::Disconnected(_)) => return false,
+                Err(TrySendError::Full(unsent)) => event = unsent,
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
     /// Publishes a request's terminal event. Retiring it first acknowledges
@@ -397,12 +390,12 @@ impl<'a> Worker<'a> {
                 budget,
             } => {
                 sql::validate_read(&sql)?;
-                if self.reader.is_none() {
-                    let reader = crate::assistant::query_only(self.db, self.settings).await?;
-                    self.reader = Some(reader);
-                }
+                let reader = match self.reader.take() {
+                    Some(reader) => reader,
+                    None => crate::assistant::query_only(self.db, self.settings).await?,
+                };
                 access = Access::ReadOnly;
-                let reader = self.reader.as_ref().expect("opened above");
+                let reader = &*self.reader.insert(reader);
                 Query::new(reader, sql, parameters, budget)
             }
             Operation::Browse(spec) => self.browse_query(ticket, spec).await?,
