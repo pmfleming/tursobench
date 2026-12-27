@@ -325,8 +325,13 @@ async fn copy_closed(
             log.display()
         )));
     }
+    let mut main = File::open(source).map_err(io)?;
+    if crate::access::selects_mvcc(&main)? {
+        crate::access::sole_log(destination)?;
+    }
     let mut temp = sibling_temp(destination).map_err(io)?;
-    std::io::copy(&mut File::open(source).map_err(io)?, &mut temp).map_err(io)?;
+    std::io::Seek::rewind(&mut main).map_err(io)?;
+    std::io::copy(&mut main, &mut temp).map_err(io)?;
     temp.as_file().sync_all().map_err(io)?;
     let logs = crate::access::supply_logs(temp.path(), temp.as_file())?;
     let verified = verify_integrity(temp.path(), settings).await;

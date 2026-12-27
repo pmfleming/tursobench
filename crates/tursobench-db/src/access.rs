@@ -98,15 +98,60 @@ pub(crate) fn logs(path: &Path) -> [std::path::PathBuf; 2] {
 }
 /// Whether a database header selects MVCC, which the engine decides from the
 /// main file alone.
-fn selects_mvcc(mut file: &File) -> Result<bool, Failure> {
+pub(crate) fn selects_mvcc(mut file: &File) -> Result<bool, Failure> {
     use std::io::{Read, Seek, SeekFrom};
-    const READ_VERSION: u64 = 19;
+    const READ_VERSION: usize = 19;
     const MVCC: u8 = 255;
-    let mut version = [0];
-    file.seek(SeekFrom::Start(READ_VERSION))
-        .and_then(|_| file.read_exact(&mut version))
-        .map_err(io_failure)?;
-    Ok(version == [MVCC])
+    let mut header = [0; READ_VERSION + 1];
+    match file
+        .seek(SeekFrom::Start(0))
+        .and_then(|_| file.read_exact(&mut header))
+    {
+        Ok(()) => Ok(header.starts_with(b"SQLite format 3\0") && header[READ_VERSION] == MVCC),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(io_failure(e)),
+    }
+}
+/// Refuses the MVCC database at `path` when another one beside it differs only
+/// in extension: the engine would keep both logs in one file.
+pub(crate) fn sole_log(path: &Path) -> Result<(), Failure> {
+    let folder = path.parent().unwrap_or(Path::new("/"));
+    for entry in std::fs::read_dir(folder).map_err(io_failure)? {
+        let entry = entry.map_err(io_failure)?;
+        let other = entry.path();
+        if other != path
+            && other.file_stem() == path.file_stem()
+            && entry.file_type().is_ok_and(|t| t.is_file())
+            && sibling_selects_mvcc(&other)
+        {
+            return Err(Failure::input(format!(
+                "Turso would mix up this MVCC database with {}, because it names both logs {}. Rename one of the databases together with its logs, or move it to another folder.",
+                other.display(),
+                path.with_extension("db-log").display()
+            )));
+        }
+    }
+    Ok(())
+}
+/// A file that cannot be read is no database this application has written.
+fn sibling_selects_mvcc(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(target_os = "linux")]
+    let locked = owns_posix_lock(&metadata);
+    #[cfg(not(target_os = "linux"))]
+    let locked = false;
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let mvcc = selects_mvcc(&file).unwrap_or(false);
+    if locked {
+        // Closing this descriptor would release the lock of the session that
+        // has the file open here.
+        std::mem::forget(file);
+    }
+    mvcc
 }
 /// Creates, empty, whichever log files an MVCC database lacks, and returns
 /// them. Opened read-only, the engine fails without its MVCC log and panics
@@ -344,15 +389,7 @@ impl Admission {
         if !selects_mvcc(&self._main.0)? {
             return Ok(false);
         }
-        let namesake = path.with_extension("db");
-        if namesake != path
-            && File::open(&namesake).is_ok_and(|f| selects_mvcc(&f).unwrap_or(false))
-        {
-            return Err(Failure::input(format!(
-                "Turso would read this MVCC database with the log of {}, because it names both logs alike. Rename one of them.",
-                namesake.display()
-            )));
-        }
+        sole_log(path)?;
         supply_logs(path, &self._main.0)?;
         Ok(true)
     }

@@ -113,9 +113,9 @@ POSIX lock that any other descriptor closing on the file would release.
 
 `BEGIN CONCURRENT` stays unavailable, and the journal mode cannot be changed. The
 engine names the MVCC log by replacing the file's extension with `db-log`, so two
-MVCC databases that differ only in extension would share one; the second is refused.
-Opened read-only, the engine needs both log files to exist, so a missing one is
-created empty.
+MVCC databases in one folder that differ only in extension would share one: neither
+is opened, and a backup is not published under such a name. Opened read-only, the
+engine needs both log files to exist, so a missing one is created empty.
 
 ## Schemas the engine refuses
 

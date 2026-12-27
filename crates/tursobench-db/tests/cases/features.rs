@@ -411,14 +411,28 @@ fn an_mvcc_database_is_written_by_one_session_at_a_time() {
     assert_eq!(copy.count("t"), 3);
     intact(&mut copy);
     copy.close();
-    // The engine would give this copy the original's log.
-    let namesake = dir.path().join("mvcc.sqlite");
-    std::fs::copy(&path, &namesake).unwrap();
-    let (_session, event) = common::start(&namesake, Access::ReadOnly);
-    assert!(
-        matches!(&event, EventKind::Failed(f) if f.message.contains("mvcc.db")),
-        "{event:?}"
-    );
+    // The engine would give both of these databases one log.
+    let first = dir.path().join("mvcc.sqlite");
+    let mut h = Client::open(&path, Access::ReadWrite);
+    let refused = h
+        .run(Operation::BackupAndClose(first.clone()))
+        .transfer
+        .unwrap();
+    assert!(refused.error.is_some() && !first.exists(), "{refused:?}");
+    h.close();
+    let second = dir.path().join("mvcc.other");
+    for name in [&first, &second] {
+        std::fs::copy(&path, name).unwrap();
+        for (opened, named) in [(&path, name), (name, &path)] {
+            let (_session, event) = common::start(opened, Access::ReadOnly);
+            let named = named.to_str().unwrap();
+            assert!(
+                matches!(&event, EventKind::Failed(f) if f.message.contains(named)),
+                "{event:?}"
+            );
+        }
+        std::fs::remove_file(name).unwrap();
+    }
     // A reader keeps a writer out, and the refusal says why.
     let reader = Client::open(&path, Access::ReadOnly);
     let (_writer, event) = common::start(&path, Access::ReadWrite);
