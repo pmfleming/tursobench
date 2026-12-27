@@ -64,8 +64,11 @@ fn filter_value(value: &str, op: FilterOp, declared_type: &str) -> Result<Value,
     if value.eq_ignore_ascii_case("null") {
         return Ok(Value::Null);
     }
-    if (value.starts_with("x'") || value.starts_with("X'")) && value.ends_with('\'') {
-        return CellKind::Blob.parse(&value[2..value.len() - 1]);
+    if let Some(hex) = value
+        .strip_prefix(['x', 'X'])
+        .and_then(|rest| rest.strip_circumfix('\'', '\''))
+    {
+        return CellKind::Blob.parse(hex);
     }
     if op == FilterOp::Contains {
         return Ok(Value::Text(value.into()));
@@ -189,8 +192,8 @@ fn parse_expression(input: &str, table: &Table, depth: usize) -> Result<FilterEx
             FilterExpr::All(parts)
         });
     }
-    if input.starts_with('(') && input.ends_with(')') {
-        return parse_expression(&input[1..input.len() - 1], table, depth + 1);
+    if let Some(inner) = input.strip_circumfix('(', ')') {
+        return parse_expression(inner, table, depth + 1);
     }
     match boolean_boundaries(input, "IN").first() {
         Some(at) => parse_in(&input[..at.start], &input[at.end..], table),
@@ -595,6 +598,7 @@ mod tests {
             "n contains null",
             "n=x'f'",
             "n=x'gg'",
+            "n=x'",
             "r=NaN",
             "r=inf",
             "n=9223372036854775808",

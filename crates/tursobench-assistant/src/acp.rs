@@ -480,7 +480,7 @@ fn is_ours(call: &Json) -> bool {
                 || (call["rawInput"]["server"] == crate::relay::SERVER_NAME
                     && TOOLS.contains(&name))
         }
-        None => qualified(title.strip_prefix("Tool: ").unwrap_or(title)),
+        None => qualified(title.trim_prefix("Tool: ")),
     }
 }
 

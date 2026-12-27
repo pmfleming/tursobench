@@ -258,9 +258,8 @@ impl App {
 /// What to search for: text from the characters column or in quotes,
 /// otherwise bytes when the query is hex pairs, else text.
 fn needle(query: &str, characters: bool) -> Vec<u8> {
-    let quoted = query.len() >= 2 && query.starts_with('"') && query.ends_with('"');
-    if quoted {
-        return query.as_bytes()[1..query.len() - 1].to_vec();
+    if let Some(quoted) = query.strip_circumfix('"', '"') {
+        return quoted.as_bytes().to_vec();
     }
     if characters {
         return query.as_bytes().to_vec();

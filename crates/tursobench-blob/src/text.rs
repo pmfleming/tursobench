@@ -43,10 +43,7 @@ pub fn detect(head: &[u8], len: u64) -> Option<Encoding> {
 /// Text decoded from `bytes`, replacing invalid sequences; a byte-order mark is dropped.
 pub fn decode(bytes: &[u8], encoding: Encoding) -> String {
     match encoding {
-        Encoding::Utf8 => {
-            let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
-            String::from_utf8_lossy(bytes).into_owned()
-        }
+        Encoding::Utf8 => String::from_utf8_lossy(bytes.trim_prefix(b"\xEF\xBB\xBF")).into_owned(),
         Encoding::Utf16Le | Encoding::Utf16Be => {
             let mark = utf16_mark(bytes) == Some(encoding);
             let units = units(&bytes[if mark { 2 } else { 0 }..], encoding);

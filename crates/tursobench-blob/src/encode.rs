@@ -85,7 +85,7 @@ pub fn base64(bytes: &[u8]) -> String {
 pub fn parse_hex(text: &str) -> Option<Vec<u8>> {
     let digits: String = text
         .split_whitespace()
-        .map(|word| word.strip_prefix("0x").unwrap_or(word))
+        .map(|word| word.trim_prefix("0x"))
         .collect();
     // Only digits: `from_str_radix` would also take a sign, as in "+f".
     if digits.is_empty()
