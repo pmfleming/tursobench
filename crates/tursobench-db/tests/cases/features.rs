@@ -5,7 +5,10 @@ use tursobench_core::{
     Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Coordination, Edit, ErrorKind,
     EventKind, Filter, FilterExpr, FilterOp, ImportFormat, ImportSpec, InputKind, Value,
 };
-use tursobench_db::{Diagnostic, Operation, profile};
+use tursobench_db::{
+    Diagnostic, Operation, profile,
+    schema_compare::{Status, compare},
+};
 
 const UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const OTHER: &str = "650e8400-e29b-41d4-a716-446655440000";
@@ -486,6 +489,33 @@ fn deletes_cascade_within_a_table_and_failed_updates_change_nothing() {
     let kept = h.sql("SELECT id FROM n ORDER BY id").rows;
     assert_eq!(kept, [1, 2, 5, 15].map(|id| [Value::Integer(id)]));
     h.close();
+}
+
+#[test]
+fn a_changed_type_definition_is_a_schema_difference() {
+    let snapshot = |shift: i32| {
+        let ty = format!(
+            "CREATE TYPE moved(value integer) BASE integer ENCODE value+{shift} DECODE value-{shift}"
+        );
+        let (_dir, path) = common::database(
+            "types.db",
+            &[
+                &ty,
+                "CREATE DOMAIN positive AS integer CHECK (value > 0)",
+                "CREATE TABLE t(v moved, p positive) STRICT",
+            ],
+        );
+        let mut h = Client::open(&path, Access::ReadOnly);
+        let snapshot = h.run(Operation::CaptureSchema).snapshot.unwrap();
+        h.close();
+        snapshot
+    };
+    let changed: Vec<_> = compare(&snapshot(1), &snapshot(2))
+        .into_iter()
+        .filter(|d| d.status != Status::Identical)
+        .map(|d| (d.kind, d.name, d.migration))
+        .collect();
+    assert_eq!(changed, [("type".into(), "moved".into(), None)]);
 }
 
 #[test]

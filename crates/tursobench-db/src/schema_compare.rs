@@ -29,7 +29,26 @@ async fn version(c: &Connection) -> Result<i64, Failure> {
 }
 pub(crate) async fn capture(c: &Connection) -> Result<SchemaSnapshot, Failure> {
     let before = version(c).await?;
-    let mut rows = c.query("SELECT type,name,tbl_name,CASE WHEN length(CAST(sql AS BLOB)) <= 1048576 THEN sql ELSE NULL END,sql IS NOT NULL FROM main.sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '__turso_internal_*' ORDER BY type,name",()).await.map_err(failure)?;
+    // User-defined types and domains live in a table of their own, which only
+    // a database that has some contains.
+    let typed = c
+        .prepare("SELECT name, sql FROM main.__turso_internal_types")
+        .await
+        .is_ok();
+    let types = if typed {
+        " UNION ALL SELECT 'type', name, name, sql FROM main.__turso_internal_types"
+    } else {
+        ""
+    };
+    let mut rows = c
+        .query(
+            &format!(
+                "SELECT type, name, tbl_name, CASE WHEN length(CAST(sql AS BLOB)) <= 1048576 THEN sql ELSE NULL END, sql IS NOT NULL                  FROM (SELECT type, name, tbl_name, sql FROM main.sqlite_schema                  WHERE name NOT GLOB 'sqlite_*' AND name NOT GLOB '__turso_internal_*'{types}) ORDER BY type, name"
+            ),
+            (),
+        )
+        .await
+        .map_err(failure)?;
     let mut objects = vec![];
     let mut bytes = 0;
     while let Some(row) = rows.next().await.map_err(failure)? {
