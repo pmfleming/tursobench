@@ -120,14 +120,19 @@ fn custom_type_keys_page_sort_and_filter_without_losing_rows() {
             format!("printf('{{\"k\":%d}}', {scattered})"),
             ColumnKind::Unordered,
         ),
-        ("negated", "x".into(), ColumnKind::Unordered),
+        ("negated", "x".into(), ColumnKind::Derived),
         ("positive", "x".into(), ColumnKind::Unordered),
+        ("reversed", "x".into(), ColumnKind::Derived),
+        ("shifted", "x".into(), ColumnKind::Ordered),
+        ("int8", "x".into(), ColumnKind::Ordered),
     ];
     for (declared, value, kind) in cases {
         let (_dir, path) = common::database(
             "keys.db",
             &[
                 "CREATE TYPE negated(value integer) BASE integer ENCODE 0-value DECODE 0-value",
+                "CREATE TYPE reversed(value integer) BASE integer ENCODE 0-value DECODE 0-value OPERATOR '<'",
+                "CREATE TYPE shifted(value integer) BASE integer ENCODE value+1 DECODE value OPERATOR '<'",
                 "CREATE DOMAIN positive AS integer CHECK (value > 0)",
                 &format!("CREATE TABLE t(k {declared} PRIMARY KEY NOT NULL, n INTEGER) STRICT"),
                 &format!(
@@ -208,16 +213,52 @@ fn arrays_and_structs_can_be_read_but_not_edited() {
             "CREATE TABLE lists(id INTEGER PRIMARY KEY, v integer[], n TEXT) STRICT",
             "INSERT INTO lists VALUES (1, ARRAY[1,2], 'x')",
             "CREATE TABLE points(id INTEGER PRIMARY KEY, p point) STRICT",
+            "CREATE DOMAIN place AS point",
+            "CREATE TABLE places(id INTEGER PRIMARY KEY, p place) STRICT",
         ],
     );
     let mut h = Client::open(&path, Access::ReadWrite);
     let (table, page) = h.browse("lists", 0);
     assert_eq!(page.rows[0][1], text("{1,2}"));
-    assert!(!table.editable() && !h.browse("points", 0).0.editable());
+    assert!(!table.editable());
+    for other in ["points", "places"] {
+        assert!(!h.browse(other, 0).0.editable(), "{other}");
+    }
     let original = page.rows[0].clone();
     let changes = vec![(2, text("y"))];
     let outcome = h.commit(table, vec![Edit::Update { original, changes }]);
     assert!(matches!(outcome, CommitOutcome::Rejected(_)), "{outcome:?}");
+    h.close();
+}
+
+/// 2 and 3 are both shown as 1, so a staged row may no longer be the one stored.
+#[test]
+fn a_key_that_does_not_identify_its_row_is_not_edited() {
+    let half =
+        "CREATE TYPE half(value integer) BASE integer ENCODE value DECODE value/2 OPERATOR '<'";
+    let (_dir, path) = common::database(
+        "half.db",
+        &[
+            half,
+            "CREATE TABLE keyed(k half PRIMARY KEY NOT NULL) STRICT",
+            "INSERT INTO keyed VALUES(3)",
+            "CREATE TABLE plain(id INTEGER PRIMARY KEY, v half, ok bool) STRICT",
+            "INSERT INTO plain VALUES(1, 2, 1)",
+        ],
+    );
+    let mut h = Client::open(&path, Access::ReadWrite);
+    let (table, page) = h.browse("keyed", 0);
+    let original = page.rows[0].clone();
+    let outcome = h.commit(table, vec![Edit::Delete { original }]);
+    assert!(matches!(outcome, CommitOutcome::Rejected(_)), "{outcome:?}");
+    assert_eq!(h.count("keyed"), 1);
+    assert!(h.browse("plain", 0).0.editable());
+    let export = Operation::ExportTable {
+        path: path.with_extension("jsonl"),
+        spec: common::browse("plain"),
+    };
+    let exported = h.run(export).transfer.unwrap();
+    assert!(exported.error.is_none() && exported.message.contains("“v”"));
     h.close();
 }
 

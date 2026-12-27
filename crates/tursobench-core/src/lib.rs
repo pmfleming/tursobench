@@ -359,6 +359,10 @@ pub enum ColumnKind {
     Computed,
     /// A custom type the engine refuses to order; it sorts by what is shown.
     Unordered,
+    /// A user-defined type whose decoder computes the value shown. Different
+    /// stored values may look alike or sort differently, so one identifies no
+    /// row; it sorts by what is shown.
+    Derived,
     /// An array, struct or union, shown as text that cannot be written back.
     Composite,
 }
@@ -411,7 +415,11 @@ impl Table {
             && !self.engine_managed()
             && self.columns.iter().any(|c| c.primary_key > 0)
             && self.columns.iter().all(|c| c.hidden == 0)
-            && self.columns.iter().all(|c| c.kind != ColumnKind::Composite)
+            && self.columns.iter().all(|c| match c.kind {
+                ColumnKind::Composite => false,
+                ColumnKind::Derived => c.primary_key == 0,
+                _ => true,
+            })
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -7,7 +7,8 @@ storage is inspectable but excluded from generated edits. Views, keyless tables,
 arbitrary SQL results and partial/discarded/error results cannot be edited.
 Original row keys must be non-NULL. WITHOUT ROWID is disabled. Custom
 types are edited as their decoded value and validated by the engine; tables with an
-array, struct or union column are read-only.
+array, struct or union column are read-only, and so are tables keyed by a
+user-defined type that has its own DECODE.
 
 Drafts are local owned typed data. Rendering, clicking and focus changes issue no
 writes. The inspector stages explicit typed values. The UI requires editor autocommit

@@ -88,8 +88,16 @@ behaviours are worked around in generated SQL, and still apply to SQL you write:
   a table ordered by one pages by offset, never by seek.
 - A type with no `<` operator (`json`, `jsonb`, domains) is refused by ORDER BY;
   the browser sorts it by the value shown.
+- A user-defined type with its own DECODE may store values in another order than it
+  shows them, and may show two stored values alike. Such a column sorts by the value
+  shown and pages by offset, and a table keyed by one is read-only, because the value
+  shown does not say which row was meant.
 - `column IN (...)` compares the stored form and finds nothing; typed IN filters
   are sent as equality tests.
+
+An export holds the values shown. A user-defined type whose ENCODE does not exactly
+undo its DECODE therefore does not import back unchanged; use a backup for a faithful
+copy.
 
 Arrays, structs and unions are shown as text the engine does not accept back, so
 their tables can be read but not edited.

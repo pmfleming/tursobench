@@ -4,8 +4,9 @@ use super::{Output, Worker};
 use crate::{connection::limit, sql, transfers};
 use std::path::{Path, PathBuf};
 use tursobench_core::{
-    Access, Bindings, Browse, Completion, ConnectionSettings, ErrorKind, EventKind, Failure,
-    ImportFormat, ImportSpec, InputKind, Ticket, TransactionState, TransferOutcome,
+    Access, Bindings, Browse, ColumnKind, Completion, ConnectionSettings, ErrorKind, EventKind,
+    Failure, ImportFormat, ImportSpec, InputKind, TableColumn, Ticket, TransactionState,
+    TransferOutcome,
 };
 
 pub(super) fn preview_import(
@@ -87,14 +88,26 @@ impl Worker<'_> {
         spec.offset = 0;
         spec.options.cursor = None;
         spec.options.reverse = false;
-        let (_, mut text, parameters) =
+        let (table, mut text, parameters) =
             crate::browse::page(self.browse, &self.tables, spec).await?;
         let end = text
             .rfind(" LIMIT ")
             .ok_or_else(|| Failure::input("Invalid controlled export query"))?;
         text.truncate(end);
-        self.export(ticket, path, text, parameters.into(), false)
-            .await
+        let event = self
+            .export(ticket, path, text, parameters.into(), false)
+            .await?;
+        let lossy = |c: &&TableColumn| c.kind == ColumnKind::Derived;
+        Ok(match (event, table.columns.iter().find(lossy)) {
+            (EventKind::TransferFinished(mut outcome), Some(column)) => {
+                outcome.message.push_str(&format!(
+                    ". Column “{}” is exported as shown; its type has its own DECODE, so an import may store other values",
+                    column.name
+                ));
+                EventKind::TransferFinished(outcome)
+            }
+            (event, _) => event,
+        })
     }
     pub(super) async fn import(
         &mut self,

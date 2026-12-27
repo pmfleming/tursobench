@@ -337,7 +337,9 @@ impl Predicates<'_> {
     fn sorted(&self, i: usize) -> Result<String, Failure> {
         let column = self.column(i)?;
         Ok(match self.table.columns[i].kind {
-            ColumnKind::Unordered | ColumnKind::Composite => format!("{column} COLLATE BINARY"),
+            ColumnKind::Unordered | ColumnKind::Derived | ColumnKind::Composite => {
+                format!("{column} COLLATE BINARY")
+            }
             ColumnKind::Plain | ColumnKind::Ordered | ColumnKind::Computed => column,
         })
     }

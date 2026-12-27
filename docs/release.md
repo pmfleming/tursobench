@@ -93,7 +93,8 @@ not certify general latency or total process-memory limits.
   Paging is not a snapshot. Deferred values expire at explicit quotas. Viewer
   search covers its current chunk. Imports are limited to documented record and
   decoded-row sizes. Generated editing excludes views/keyless tables, WITHOUT
-  ROWID, hidden/generated columns and array, struct or union columns. Other database engines are out of scope.
+  ROWID, hidden/generated columns and array, struct or union columns, and keys of a
+  user-defined type with its own DECODE. Other database engines are out of scope.
 - No old tursotui-engine fixture or broad file-format compatibility claim. No
   live external application stores were used. A database with a STORED generated
   column cannot be opened at all, because the engine refuses its schema. One with a

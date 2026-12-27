@@ -133,7 +133,7 @@ impl DraftBatch {
     pub fn preview(&self) -> Result<Vec<BoundEdit>, Failure> {
         if !self.table.editable() {
             return Err(Failure::input(
-                "Only base tables with a proven primary key and no hidden, generated, array, struct or union columns are editable",
+                "Only base tables with a proven primary key and no hidden, generated, array, struct or union columns are editable; a key may not have a type with its own DECODE",
             ));
         }
         if self.edits.is_empty() || self.edits.len() > 1000 {
