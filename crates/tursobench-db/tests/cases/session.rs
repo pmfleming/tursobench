@@ -169,6 +169,62 @@ fn a_cancelled_write_is_undone_and_leaves_the_transaction_usable() {
 }
 
 #[test]
+fn a_transfer_cancelled_in_the_queue_changes_nothing() {
+    let (dir, path) = fixture();
+    let s = common::opened(&path, Access::ReadWrite);
+    submit(&s, 1, execute(&fill(ENDLESS), Budget::default()));
+    let export = Operation::ExportQuery {
+        path: dir.path().join("out.jsonl"),
+        sql: "DELETE FROM items RETURNING id".into(),
+        parameters: vec![].into(),
+    };
+    submit(&s, 2, export);
+    submit(&s, 3, Operation::Checkpoint);
+    let destination = dir.path().join("copy.db");
+    submit(&s, 4, Operation::BackupAndClose(destination.clone()));
+    for request in [2, 3, 4] {
+        s.cancel(request);
+    }
+    cancel_running(&s, 1);
+    finished(&s);
+    for _ in 0..3 {
+        let EventKind::Failed(failure) = common::event(&s).kind else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(failure.kind, ErrorKind::Interrupted, "{failure}");
+    }
+    // The cancelled backup left the session open.
+    assert_eq!(count_items(&s, 5, ""), vec![vec![Value::Integer(2)]]);
+    assert!(!dir.path().join("out.jsonl").exists() && !destination.exists());
+    common::close(&s);
+}
+
+#[test]
+fn checks_outlast_the_read_limit() {
+    let (_dir, path) = fixture();
+    let s = common::opened(&path, Access::ReadWrite);
+    query(&s, 1, &fill(60_000));
+    common::close(&s);
+    let settings = ConnectionSettings {
+        query_timeout_ms: 1,
+        ..ConnectionSettings::default()
+    };
+    let s = Session::open_with_settings(path, Access::ReadOnly, settings, || {}).unwrap();
+    assert!(matches!(common::event(&s).kind, EventKind::Opened(_)));
+    submit(
+        &s,
+        2,
+        Operation::Diagnostic(tursobench_db::Diagnostic::Integrity),
+    );
+    let check = finished(&s);
+    assert!(check.error.is_none() && check.elapsed_ms > 1, "{check:?}");
+    submit(&s, 3, execute("PRAGMA integrity_check", Budget::default()));
+    let check = finished(&s);
+    assert!(check.error.is_none() && check.elapsed_ms > 1, "{check:?}");
+    common::close(&s);
+}
+
+#[test]
 fn staged_edits_can_be_stopped_until_they_commit() {
     use tursobench_core::{CommitOutcome, DraftBatch, Edit};
     let (_dir, path) = common::database(
@@ -529,18 +585,24 @@ fn close_discards_queued_work_and_rejects_new_submissions() {
 fn invalid_open_inputs_never_create_or_rewrite_files() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("typo.db");
-    assert!(
-        Session::open_with_settings(
-            path.clone(),
-            Access::ReadOnly,
-            ConnectionSettings {
-                busy_timeout_ms: 5001,
-                ..ConnectionSettings::default()
-            },
-            || {}
-        )
-        .is_err()
-    );
+    let defaults = ConnectionSettings::default();
+    for settings in [
+        ConnectionSettings {
+            busy_timeout_ms: 5001,
+            ..defaults
+        },
+        ConnectionSettings {
+            query_timeout_ms: 3_600_001,
+            ..defaults
+        },
+        ConnectionSettings {
+            write_timeout_ms: 3_600_001,
+            ..defaults
+        },
+    ] {
+        let opened = Session::open_with_settings(path.clone(), Access::ReadOnly, settings, || {});
+        assert!(opened.is_err());
+    }
     for contents in [None, Some(vec![]), Some(vec![0; 100])] {
         if let Some(bytes) = &contents {
             std::fs::write(&path, bytes).unwrap();

@@ -1,5 +1,5 @@
 use crate::{
-    connection::{configure, failure, rollback, state, to_engine},
+    connection::{configure, failure, limit, rollback, state, to_engine},
     transfers::{ROW_LIMIT, bounded_line, decode},
 };
 use serde_json::Value as Json;
@@ -416,6 +416,7 @@ impl Target {
         })
     }
 }
+const STOPPED: &str = "cancelled";
 /// Rows committed so far and the open batch; `uncertain` marks a COMMIT
 /// whose outcome is unknown.
 #[derive(Default)]
@@ -427,6 +428,8 @@ struct Progress {
 }
 impl Progress {
     async fn commit(&mut self, c: &Connection) -> Result<(), Failure> {
+        // A limit would leave the outcome in doubt.
+        limit(c, 0)?;
         if let Err(e) = c.execute("COMMIT", ()).await {
             self.uncertain = true;
             return Err(failure(e));
@@ -467,14 +470,22 @@ impl Progress {
         }
     }
 }
-/// Inserts every row, committing batches unless the import is atomic.
+/// Inserts every row, committing batches unless the import is atomic. Inserts
+/// can be interrupted; commits cannot. It ends the insert it is given: the
+/// engine would also interrupt a rollback run while a stopped one is open.
 async fn load(
     c: &Connection,
-    target: &mut Target,
+    mut target: Target,
     reader: &mut Reader,
     progress: &mut Progress,
-    cancel: impl Fn() -> bool,
+    limit_ms: u64,
+    cancel: crate::Cancel<'_>,
 ) -> Result<(), Failure> {
+    let stopped = || Failure {
+        kind: ErrorKind::Interrupted,
+        message: STOPPED.into(),
+    };
+    let mut running = cancel.interruptible(c);
     while let Some(row) = reader.next()? {
         if progress.pending == 0
             && crate::browse::describe(c, &target.table.name).await? != target.table
@@ -485,8 +496,8 @@ async fn load(
                     .into(),
             });
         }
-        if cancel() {
-            return Err(error("Import cancelled"));
+        if cancel.requested() {
+            return Err(stopped());
         }
         progress.bytes += row.iter().map(Value::bytes).sum::<usize>();
         let params = target
@@ -507,17 +518,28 @@ async fn load(
         }
         progress.pending += 1;
         if !target.atomic && (progress.pending >= 1000 || progress.bytes >= 8 * 1024 * 1024) {
+            drop(running.take());
             progress.commit(c).await?;
             c.execute("BEGIN IMMEDIATE", ()).await.map_err(failure)?;
+            limit(c, limit_ms)?;
+            running = cancel.interruptible(c);
         }
     }
+    drop(running);
+    if cancel.requested() {
+        return Err(stopped());
+    }
     progress.commit(c).await
+}
+async fn undo(c: &Connection) -> Result<(), Failure> {
+    limit(c, 0)?;
+    rollback(c).await
 }
 pub(crate) async fn import(
     db: &turso::Database,
     spec: ImportSpec,
     settings: tursobench_core::ConnectionSettings,
-    cancel: impl Fn() -> bool,
+    cancel: crate::Cancel<'_>,
 ) -> Result<TransferOutcome, Failure> {
     let mut reader = Reader::open(&spec.path, spec.format, spec.kinds, spec.null_marker)?;
     if reader.columns != spec.source_columns {
@@ -530,14 +552,16 @@ pub(crate) async fn import(
     }
     let c = db.connect().map_err(failure)?;
     configure(&c, settings.for_writes()).await?;
-    let mut target = Target::prepare(&c, &spec.table, &spec.mapping, spec.atomic).await?;
+    let target = Target::prepare(&c, &spec.table, &spec.mapping, spec.atomic).await?;
     c.execute("BEGIN IMMEDIATE", ()).await.map_err(failure)?;
     let mut progress = Progress::default();
-    let mut failure = load(&c, &mut target, &mut reader, &mut progress, cancel)
+    let limit_ms = settings.write_timeout_ms;
+    let mut failure = load(&c, target, &mut reader, &mut progress, limit_ms, cancel)
         .await
-        .err();
+        .err()
+        .map(|e| cancel.explained(e, STOPPED));
     if failure.is_some()
-        && let Err(e) = rollback(&c).await
+        && let Err(e) = undo(&c).await
     {
         progress.uncertain = true;
         failure = Some(e);

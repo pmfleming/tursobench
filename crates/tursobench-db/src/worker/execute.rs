@@ -23,6 +23,8 @@ pub(super) struct Query<'a> {
     pub(super) sql: String,
     pub(super) parameters: Bindings,
     pub(super) budget: Budget,
+    /// It checks the whole database, for as long as that takes.
+    pub(super) check: bool,
 }
 impl<'a> Query<'a> {
     pub(super) fn new(
@@ -36,6 +38,7 @@ impl<'a> Query<'a> {
             sql,
             parameters,
             budget,
+            check: false,
         }
     }
     /// A query under the default result budget.
@@ -234,6 +237,7 @@ pub(super) async fn execute(
         sql,
         parameters,
         budget,
+        check,
     } = query;
     let ExecutionContext {
         out,
@@ -245,10 +249,11 @@ pub(super) async fn execute(
     let started = Instant::now();
     let stop = sql::stop(&sql);
     let stoppable = stop == Stop::OnDiscard;
-    let limit_ms = if stoppable {
-        settings.query_timeout_ms
-    } else {
-        settings.write_timeout_ms
+    let limit_ms = match stop {
+        // A limit would leave the end of a transaction in doubt.
+        Stop::Never => 0,
+        Stop::OnDiscard if !check && !sql::is_check(&sql) => settings.query_timeout_ms,
+        Stop::OnDiscard | Stop::OnCancel => settings.write_timeout_ms,
     };
     let running = out.discard.interruptible(ticket.request, c, stop);
     let mut completion = Completion {

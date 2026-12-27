@@ -61,7 +61,7 @@ impl Remote {
         };
         let (route, events) = mpsc::sync_channel(IN_FLIGHT);
         let bytes = operation.bytes();
-        if !self.discard.admit(request, bytes) {
+        if self.discard.admit(request, bytes).is_err() {
             return Err(Failure {
                 kind: ErrorKind::Busy,
                 message: "The database queue is full; try again".into(),
@@ -135,7 +135,7 @@ impl Remote {
 }
 
 fn unanswered(timeout: Duration) -> String {
-    let seconds = timeout.as_secs();
+    let seconds = timeout.as_secs_f64();
     format!("The database did not answer within {seconds} s")
 }
 /// The answer of a request that was asked to stop: its events if it finished

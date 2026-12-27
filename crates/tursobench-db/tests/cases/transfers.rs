@@ -317,3 +317,46 @@ fn untyped_json_is_refused_and_the_session_keeps_working() {
     assert_eq!(c.count("t"), 0);
     c.close();
 }
+
+#[test]
+fn an_import_is_stopped_inside_a_slow_insert() {
+    let (dir, path) = common::database(
+        "slow.db",
+        &[
+            "CREATE TABLE t(id INTEGER PRIMARY KEY)",
+            "CREATE TABLE log(x INTEGER)",
+            "CREATE TRIGGER slow AFTER INSERT ON t WHEN new.id = 2 BEGIN INSERT INTO log WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100000000) SELECT x FROM n; END",
+        ],
+    );
+    let input = dir.path().join("rows.csv");
+    std::fs::write(&input, "id\n1\n2\n").unwrap();
+    let mut c = Client::open(&path, Access::ReadWrite);
+    let spec = ImportSpec {
+        path: input,
+        table: "t".into(),
+        format: ImportFormat::Csv,
+        source_columns: vec!["id".into()],
+        mapping: vec!["id".into()],
+        kinds: vec![InputKind::Integer],
+        null_marker: "\\N".into(),
+        atomic: true,
+    };
+    common::submit(&c.session, 900, Operation::Import(spec));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    c.session.cancel(900);
+    let outcome = match common::event(&c.session).kind {
+        tursobench_core::EventKind::TransferFinished(outcome) => outcome,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        outcome.error.unwrap().kind,
+        tursobench_core::ErrorKind::Interrupted
+    );
+    assert!(
+        outcome.message.contains("0 rows committed"),
+        "{}",
+        outcome.message
+    );
+    assert_eq!((c.count("t"), c.count("log")), (0, 0));
+    c.close();
+}

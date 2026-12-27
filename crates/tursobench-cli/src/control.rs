@@ -101,6 +101,22 @@ pub struct AppTarget {
     pub remote: Remote,
     pub timeout: Duration,
 }
+impl AppTarget {
+    /// The app keeps its own statement limit, so a shorter one given with the
+    /// command ends its requests instead.
+    fn new(remote: Remote, timeout: Duration, invocation: &Invocation) -> Self {
+        let limit = invocation
+            .given("statement-timeout")
+            .then(|| invocation.size("statement-timeout", 0..=3_600_000).ok())
+            .flatten()
+            .filter(|ms| *ms > 0)
+            .map(|ms| Duration::from_millis(ms as u64));
+        Self {
+            remote,
+            timeout: limit.map_or(timeout, |l| l.min(timeout)),
+        }
+    }
+}
 impl Target for AppTarget {
     fn call(&self, operation: Operation) -> Result<Vec<EventKind>, Failure> {
         self.remote.call(operation, self.timeout)
@@ -244,7 +260,11 @@ fn answer(request: &Json, shared: &Shared, store: &Path) -> Json {
                     &context,
                 )
             } else {
-                exec::run(&invocation, &AppTarget { remote, timeout }, &context)
+                exec::run(
+                    &invocation,
+                    &AppTarget::new(remote, timeout, &invocation),
+                    &context,
+                )
             };
             json!({"report": report.to_wire()})
         }
@@ -288,7 +308,8 @@ fn approved(
         Ok(other) => return report.refused(format!("Approval #{id} cannot be used: {other:?}")),
         Err(e) => return report.failed(Failure::input(e)),
     }
-    match crate::writes::run_approved(invocation, &AppTarget { remote, timeout }, report.clone()) {
+    let target = AppTarget::new(remote, timeout, invocation);
+    match crate::writes::run_approved(invocation, &target, report.clone()) {
         Ok(report) => report,
         Err(step) => step.into_report(report),
     }

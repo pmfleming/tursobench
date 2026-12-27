@@ -33,6 +33,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
+    time::Duration,
 };
 use worker::{Output, worker};
 
@@ -84,48 +85,75 @@ impl DeliveryControl {
         requests.get(&request).is_some_and(|r| r.cancelled)
     }
     /// Drops a request's results. A read ends; a write runs to completion.
-    fn discard(&self, request: u64) {
+    fn discard(self: &Arc<Self>, request: u64) {
         if let Some(pending) = self.requests.lock().unwrap().get_mut(&request) {
             pending.discarded = true;
         }
-        self.interrupt(|active| active.request == request && active.stop == Stop::OnDiscard);
+        self.interrupt(move |active| active.request == request && active.stop == Stop::OnDiscard);
     }
     /// Stops a request, writes included.
-    fn cancel(&self, request: u64) {
+    fn cancel(self: &Arc<Self>, request: u64) {
         if let Some(pending) = self.requests.lock().unwrap().get_mut(&request) {
             pending.discarded = true;
             pending.cancelled = true;
         }
-        self.interrupt(|active| active.request == request);
+        self.interrupt(move |active| active.request == request);
     }
-    /// Interrupts the running statement if it is one `wanted` picks.
-    fn interrupt(&self, wanted: impl Fn(&ActiveStatement) -> bool) {
-        if let Some(active) = &*self.active.lock().unwrap()
-            && wanted(active)
-        {
-            (active.interrupt)();
+    /// Interrupts the running statement if it is one `wanted` picks. The engine
+    /// ignores an interrupt that arrives before the statement's first step, so
+    /// it is repeated until the statement ends.
+    fn interrupt(self: &Arc<Self>, wanted: impl Fn(&ActiveStatement) -> bool + Send + 'static) {
+        const AGAIN: Duration = Duration::from_millis(20);
+        if !self.signal(&wanted) {
+            return;
+        }
+        let control = self.clone();
+        // Without the thread, the first signal still stops all but that rare case.
+        let _ = std::thread::Builder::new()
+            .name("stop-statement".into())
+            .spawn(move || {
+                std::thread::sleep(AGAIN);
+                while control.signal(&wanted) {
+                    std::thread::sleep(AGAIN);
+                }
+            });
+    }
+    /// Whether a statement `wanted` picks was running to be interrupted.
+    fn signal(&self, wanted: impl Fn(&ActiveStatement) -> bool) -> bool {
+        match &*self.active.lock().unwrap() {
+            Some(active) if wanted(active) => {
+                (active.interrupt)();
+                true
+            }
+            _ => false,
         }
     }
-    /// Records a request before it is queued, unless the queue's byte budget
-    /// is spent.
-    fn admit(&self, request: u64, bytes: usize) -> bool {
+    /// Records a request before it is queued, unless its ID is still pending or
+    /// the queue's byte budget is spent.
+    fn admit(&self, request: u64, bytes: usize) -> Result<(), Failure> {
         let mut requests = self.requests.lock().unwrap();
+        if requests.contains_key(&request) {
+            return Err(Failure::input("Request is already pending"));
+        }
         let queued = requests.values().map(|r| r.bytes).sum::<usize>();
         if queued.saturating_add(bytes) > COMMAND_BYTES {
-            return false;
+            return Err(Failure::input(
+                "Pending requests exceed the 16 MiB queue budget",
+            ));
         }
         let pending = Pending {
             bytes,
             ..Default::default()
         };
         requests.insert(request, pending);
-        true
+        Ok(())
     }
     fn finished(&self, request: u64) {
         self.requests.lock().unwrap().remove(&request);
     }
     /// Lets `request` be stopped while it runs on `connection`, until the
-    /// guard drops.
+    /// guard drops. Check `cancelled` after this: a request stopped before it
+    /// was registered here gets no interrupt.
     fn interruptible(
         &self,
         request: u64,
@@ -144,6 +172,34 @@ impl DeliveryControl {
             }),
         });
         Some(Interruptible(self))
+    }
+}
+/// One request's work on a connection of its own, for code that starts and
+/// ends several statements.
+#[derive(Clone, Copy)]
+pub(crate) struct Cancel<'a> {
+    control: &'a DeliveryControl,
+    request: u64,
+}
+impl<'a> Cancel<'a> {
+    fn requested(&self) -> bool {
+        self.control.cancelled(self.request)
+    }
+    /// Lets writes on `c` be interrupted until the guard drops. A commit or
+    /// rollback must run outside it, so that its outcome is known.
+    fn interruptible(&self, c: &turso::Connection) -> Option<Interruptible<'a>> {
+        self.control.interruptible(self.request, c, Stop::OnCancel)
+    }
+    /// `failure`, or the stop that caused it. The engine reports an interrupt
+    /// that lands inside a trigger as a locked database.
+    fn explained(&self, failure: Failure, stopped: &str) -> Failure {
+        match failure.kind {
+            ErrorKind::Interrupted | ErrorKind::Busy if self.requested() => Failure {
+                kind: ErrorKind::Interrupted,
+                message: stopped.into(),
+            },
+            _ => failure,
+        }
     }
 }
 struct Interruptible<'a>(&'a DeliveryControl);
@@ -415,7 +471,7 @@ impl Session {
         settings: ConnectionSettings,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, Failure> {
-        if settings.query_timeout_ms > 3_600_000 {
+        if settings.query_timeout_ms.max(settings.write_timeout_ms) > 3_600_000 {
             return Err(Failure::input("Statement timeout must be 0–3600000 ms"));
         }
         if settings.busy_timeout_ms > 5000 {
@@ -478,14 +534,7 @@ impl Session {
             return Err(Failure::input("Wrong session identity"));
         }
         let id = request.ticket.request;
-        if self.discard.requests.lock().unwrap().contains_key(&id) {
-            return Err(Failure::input("Request is already pending"));
-        }
-        if !self.discard.admit(id, request.operation.bytes()) {
-            return Err(Failure::input(
-                "Pending requests exceed the 16 MiB queue budget",
-            ));
-        }
+        self.discard.admit(id, request.operation.bytes())?;
         if let Err(error) = self.commands.try_send(request) {
             self.discard.finished(id);
             return Err(Failure::input(format!("Worker queue unavailable: {error}")));

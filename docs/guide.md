@@ -203,8 +203,8 @@ reachable in the sidebar. Their path cannot be edited or cleared by cancelling a
   database, and are disabled at zero. Clearing is immediate, with no undo.
 - **Checks:** Storage contains database files, journal mode, page count and free
   pages; Validation contains integrity and foreign-key checks. All six actions
-  are read-only. They run on the browse worker and may take time; Stop ends one,
-  and the read deadline also applies.
+  are read-only. They run on the browse worker and may take time; Stop ends one.
+  The integrity and foreign-key checks run past the read deadline.
   Hover a check for the PRAGMA it runs; its result opens in the SQL tile. **Tools**
   lists the four windows: Compare schemas (F7), PRAGMA dashboard, Data profiling and
   Transfer & maintenance, the separate import/export/checkpoint/backup panel.
@@ -626,7 +626,7 @@ numeric counts/average/floating-point sum, text lengths and top-five frequencies
 Standard deviation is shown only when supported; otherwise its row explains that
 limitation. Mixed-type aggregates use numeric/text values as labeled. Empty-table
 ratios are NULL. Samples are not random and cannot establish whole-table uniqueness.
-Profiles use committed browse state, deadlines, discard and normal result budgets;
+Profiles use committed browse state, the read deadline, Stop and normal result budgets;
 changes mark retained profiles stale. Refresh explicitly. Sampling bounds retained
 source rows, not engine memory; exact distinct/frequency scans may be expensive.
 

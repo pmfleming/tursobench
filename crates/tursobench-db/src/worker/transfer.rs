@@ -40,6 +40,7 @@ impl Worker<'_> {
         parameters: Bindings,
         editor: bool,
     ) -> Result<EventKind, Failure> {
+        self.output.wanted(ticket)?;
         sql::validate_coordinated(&text)?;
         let effect = sql::effect(&text);
         if effect.writes() {
@@ -60,13 +61,20 @@ impl Worker<'_> {
             self.output
                 .discard
                 .interruptible(ticket.request, connection, sql::stop(&text));
-        let result = transfers::export(connection, &path, &text, parameters, scope, || {
-            self.output.discarded(ticket)
-        })
-        .await;
+        let result = match self.output.wanted(ticket) {
+            Ok(()) => {
+                let cancel = || self.output.discarded(ticket);
+                transfers::export(connection, &path, &text, parameters, scope, cancel).await
+            }
+            Err(e) => Err(e),
+        };
         drop(running);
+        let cancel = self.output.cancel(ticket);
         limit(connection, self.settings.query_timeout_ms)?;
         let mut outcome = result?;
+        outcome.error = outcome
+            .error
+            .map(|e| cancel.explained(e, "Export cancelled; its statement changed nothing"));
         if editor {
             let completion = Completion {
                 rows_seen: outcome.rows,
@@ -114,16 +122,15 @@ impl Worker<'_> {
         ticket: Ticket,
         spec: ImportSpec,
     ) -> Result<EventKind, Failure> {
+        self.output.wanted(ticket)?;
         self.settled("reopen before importing")?;
         if self.access != Access::ReadWrite || self.transaction() != TransactionState::Autocommit {
             return Err(Failure::input(
                 "Import requires write access and editor autocommit",
             ));
         }
-        let outcome = crate::imports::import(self.db, spec, self.settings, || {
-            self.output.discarded(ticket)
-        })
-        .await?;
+        let cancel = self.output.cancel(ticket);
+        let outcome = crate::imports::import(self.db, spec, self.settings, cancel).await?;
         let unknown = outcome.transaction == TransactionState::Unknown;
         self.uncertain |= unknown;
         if outcome.changed > 0 || unknown {
@@ -131,7 +138,8 @@ impl Worker<'_> {
         }
         Ok(EventKind::TransferFinished(outcome))
     }
-    pub(super) async fn checkpoint(&self) -> Result<EventKind, Failure> {
+    pub(super) async fn checkpoint(&self, ticket: Ticket) -> Result<EventKind, Failure> {
+        self.output.wanted(ticket)?;
         self.settled("reopen before maintenance")?;
         if self.access != Access::ReadWrite {
             return Err(Failure::input("Checkpoint requires write access"));
@@ -148,7 +156,12 @@ impl Worker<'_> {
     }
     /// Checkpoints so the closed main file is complete; the session loop
     /// publishes the copy once every connection has closed.
-    pub(super) async fn prepare_backup(&self, destination: &Path) -> Result<(), Failure> {
+    pub(super) async fn prepare_backup(
+        &self,
+        ticket: Ticket,
+        destination: &Path,
+    ) -> Result<(), Failure> {
+        self.output.wanted(ticket)?;
         if self.uncertain {
             return Err(Failure {
                 kind: ErrorKind::Unknown,

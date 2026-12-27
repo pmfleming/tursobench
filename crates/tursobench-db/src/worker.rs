@@ -27,8 +27,8 @@ use std::{
 };
 use turso::Connection;
 use tursobench_core::{
-    Access, Budget, CommitOutcome, ConnectionSettings, Event, EventKind, Failure, Ticket,
-    TransactionState, Value, quote_identifier,
+    Access, Budget, CommitOutcome, ConnectionSettings, ErrorKind, Event, EventKind, Failure,
+    Ticket, TransactionState, Value, quote_identifier,
 };
 #[derive(Clone)]
 pub(super) struct Output {
@@ -58,6 +58,22 @@ impl Output {
     }
     fn cancelled(&self, t: Ticket) -> bool {
         self.discard.cancelled(t.request)
+    }
+    fn cancel(&self, t: Ticket) -> crate::Cancel<'_> {
+        crate::Cancel {
+            control: &self.discard,
+            request: t.request,
+        }
+    }
+    /// Refuses a request that was cancelled while it waited in the queue.
+    fn wanted(&self, t: Ticket) -> Result<(), Failure> {
+        if self.cancelled(t) {
+            return Err(Failure {
+                kind: ErrorKind::Interrupted,
+                message: "Cancelled before it started; nothing was changed".into(),
+            });
+        }
+        Ok(())
     }
     fn closing(&self) -> bool {
         self.closing.load(Ordering::Acquire)
@@ -260,7 +276,7 @@ impl<'a> Worker<'a> {
         while let Some(Request { ticket, operation }) = self.next(session, rx, watch).await {
             let event = match operation {
                 Operation::BackupAndClose(destination) => {
-                    match self.prepare_backup(&destination).await {
+                    match self.prepare_backup(ticket, &destination).await {
                         Ok(()) => {
                             self.output.closing.store(true, Ordering::Release);
                             return Some((ticket, destination));
@@ -409,7 +425,10 @@ impl<'a> Worker<'a> {
                 if kind == crate::Diagnostic::ForeignKeys {
                     self.output.checkable()?;
                 }
-                Query::read(self.browse, kind.query(self.browse).await?, vec![].into())
+                Query {
+                    check: true,
+                    ..Query::read(self.browse, kind.query(self.browse).await?, vec![].into())
+                }
             }
             Operation::Count(name) => {
                 let sql = format!(
@@ -478,10 +497,7 @@ impl<'a> Worker<'a> {
             Operation::Diagram => self.diagram().await,
             Operation::Inspect(name) => self.inspect(&name).await,
             Operation::CommitEdits(batch) => {
-                let stop = edits::Cancel {
-                    control: &self.output.discard,
-                    request: ticket.request,
-                };
+                let stop = self.output.cancel(ticket);
                 let commit = edits::commit(self.db, self.access, self.settings, batch, stop);
                 let outcome = edits::guarded(&mut self.uncertain, commit).await;
                 if matches!(outcome, CommitOutcome::Committed { .. }) {
@@ -514,7 +530,7 @@ impl<'a> Worker<'a> {
                 sql,
                 parameters,
             } => self.export(ticket, path, sql, parameters, true).await,
-            Operation::Checkpoint => self.checkpoint().await,
+            Operation::Checkpoint => self.checkpoint(ticket).await,
             _ => Err(Failure::input(
                 "Streamed, backup and assistant requests are routed by the session loop",
             )),

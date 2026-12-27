@@ -78,7 +78,7 @@ impl App {
             if !self.database.tools.profile.exact {
                 ui.add(egui::DragValue::new(&mut self.database.tools.profile.sample).range(1..=100_000).prefix("First ").suffix(" rows"));
                 ui.small("Prefix sample in engine scan order, not random. Statistics describe only those rows; distinctness does not establish table uniqueness.");
-            } else { ui.small("Exact statistics may scan the table repeatedly. Query deadlines and discard apply."); }
+            } else { ui.small("Exact statistics may scan the table repeatedly. The query deadline and Stop apply."); }
             if ui.add_enabled(self.database.ready && !self.database.closing && !self.database.tools.profile.table.is_empty(),egui::Button::new("Generate profile")).clicked() {
                 run = Some(Request { table:self.database.tools.profile.table.clone(),column:(!self.database.tools.profile.column.is_empty()).then(||self.database.tools.profile.column.clone()),sample_rows:(!self.database.tools.profile.exact).then_some(self.database.tools.profile.sample) });
             }

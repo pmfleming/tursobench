@@ -273,8 +273,8 @@ impl Worker<'_> {
         summary: &mut Completion,
         discarded: bool,
     ) -> bool {
-        // A large commit or rollback must not run into the limit on reads.
-        if let Err(e) = limit(self.editor, self.settings.write_timeout_ms) {
+        // A limit would leave the outcome in doubt.
+        if let Err(e) = limit(self.editor, 0) {
             unknown(summary, format!("Atomic script outcome UNKNOWN: {e}"));
             return false;
         }

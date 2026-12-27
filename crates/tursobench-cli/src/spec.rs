@@ -219,7 +219,7 @@ pub static STATEMENT_TIMEOUT: Arg = option!(
     "ms",
     Kind::Integer,
     Some("30000"),
-    "Stop a statement after this long (0 disables; at most 3600000). A write is limited only when this is given"
+    "Stop a statement after this long (0 disables; at most 3600000). A write is limited only when this is given. In a running app it can only shorten --timeout"
 );
 pub static STANDALONE: Arg = flag!(
     "standalone",

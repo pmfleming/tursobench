@@ -86,7 +86,7 @@ impl Handle {
         let (reply, answer) = mpsc::sync_channel(1);
         let operation = Operation::Assistant { tool, reply };
         let bytes = operation.bytes();
-        if !self.discard.admit(request, bytes) {
+        if self.discard.admit(request, bytes).is_err() {
             return Err(Failure::input("The database queue is full; try again"));
         }
         if let Err(error) = self.commands.try_send(Request { ticket, operation }) {
@@ -253,6 +253,9 @@ impl Tool {
             Tool::Query { sql, rows, bytes } => {
                 validate(&sql)?;
                 let _read = discard.interruptible(request, c, crate::Stop::OnDiscard);
+                if discard.discarded(request) {
+                    return Err(Failure::input("The query was stopped before it started"));
+                }
                 let budget = (rows.clamp(1, MOST_ROWS), bytes.clamp(MAX_BYTES, MOST_BYTES));
                 query(c, &sql, request, discard, budget).await
             }

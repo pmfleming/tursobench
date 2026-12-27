@@ -940,7 +940,7 @@ Example: `tursobench-cli sensitive app.db off`
 | `--format <format>` |  | Output format. Default: table on a terminal, json otherwise. csv, tsv, typed (lossless typed JSONL) and sql (INSERT statements) need a row result |
 | `--timeout <seconds>` | 60 | How long to wait for the database to answer each request; a statement still running is stopped, and a write undone |
 | `--busy-timeout <ms>` | 250 | How long a locked database is retried (0-5000 ms) |
-| `--statement-timeout <ms>` | 30000 | Stop a statement after this long (0 disables; at most 3600000). A write is limited only when this is given |
+| `--statement-timeout <ms>` | 30000 | Stop a statement after this long (0 disables; at most 3600000). A write is limited only when this is given. In a running app it can only shorten --timeout |
 | `--standalone` |  | Never hand the command to a running TursoBench; open the file directly (busy while the app has it open) |
 | `--help` |  | Show this command's help |
 

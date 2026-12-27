@@ -68,8 +68,11 @@ active read through the pinned wrapper patch, and let a write or RETURNING finis
 `cancel(request)` stops writes too, including imports, exports and staged commits:
 the engine undoes the interrupted statement in full, an open transaction keeps its
 earlier work, and the completion says so. COMMIT itself is never interrupted, so a
-stop cannot make a commit ambiguous. Reads have a cooperative engine deadline
-(`query_timeout_ms`, default 30 s); writes, transfers and integrity verification
+stop cannot make a commit ambiguous, and no deadline applies to COMMIT or
+ROLLBACK. A request cancelled while queued fails without running. The engine drops
+an interrupt sent before a statement's first step, so a stop is repeated until the
+statement ends. Reads have a cooperative engine deadline
+(`query_timeout_ms`, default 30 s); writes, transfers, integrity and foreign-key checks
 use `write_timeout_ms` (default none). Zero disables; the maximum is 1 h. Busy
 timeout defaults to 250 ms, range 0–5000 ms, with no application retries. Settings
 apply on reopen. Completions report delivery (Complete/Limited/Discarded), execution
