@@ -32,7 +32,7 @@ is not qualified by its compile check. Earlier Xvfb evidence below is historical
 
 ## Implemented and locally exercised
 
-- Rust 1.95, eframe/egui 0.37 and Turso 0.8.3 with explicit native FTS support.
+- Rust 1.101, eframe/egui 0.37 and Turso 0.8.3 with explicit native FTS support.
   Pinned wrapper methods expose existing SDK interruption/deadlines and coordination telemetry; the engine
   version and implementation are unchanged. Vendor patches include provenance.
 - Worker-owned connections, bounded admission/delivery, queue state, stale-event

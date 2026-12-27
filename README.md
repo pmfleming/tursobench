@@ -67,7 +67,7 @@ Writes wait for you: approve them on the card in the chat or at a terminal; an a
 
 ## Run
 
-TursoBench is a Linux/Wayland preview, built with Rust 1.95. With Nix, the pinned shell brings everything it needs:
+TursoBench is a Linux/Wayland preview, built with Rust 1.101. With Nix, the pinned shell brings everything it needs:
 
 ```sh
 nix develop -c cargo run --locked -p tursobench-ui -- /path/to/database.db

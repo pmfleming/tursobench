@@ -3,6 +3,7 @@ name = "tursobench-assistant"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 # Drives the user's own signed-in agent CLI and serves it TursoBench tools.
 # No network, TLS or credential handling: the agent owns its own sign-in.

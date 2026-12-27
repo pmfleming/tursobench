@@ -16,7 +16,7 @@ nix develop -c cargo run --locked -p tursobench-ui
 ### Nix environment
 
 `flake.nix` / `flake.lock` pin Nixpkgs and the Rust overlay. The shell reads
-`rust-toolchain.toml` for Rust 1.95.0 and includes Cargo, rustfmt, Clippy,
+`rust-toolchain.toml` for Rust 1.101.0 and includes Cargo, rustfmt, Clippy,
 rust-analyzer, Rust sources, a C compiler, Python, headless Weston and Wayland
 desktop libraries.
 
@@ -36,7 +36,7 @@ For Bash without an existing hook, run `eval "$(direnv hook bash)"` in your term
 is required. `.direnv/` is local cache data and is ignored by Git. Nix requires
 `nix-command` and `flakes` enabled; the first activation may download dependencies.
 
-Rust 1.95.0 is the tested toolchain. The default Linux build uses native Wayland,
+Rust 1.101.0 is the tested toolchain. The default Linux build uses native Wayland,
 OpenGL/EGL and libxkbcommon. Hyprland is the primary development desktop.
 The preview package requires a Wayland session; it does not fall back to Xwayland.
 For an X11-only compatibility build, use

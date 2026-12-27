@@ -3,6 +3,7 @@ name = "tursobench-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 description = "Command-line access to Turso databases, recorded for TursoBench to show"
 
 # The library runs commands; the app links it to answer attached calls.

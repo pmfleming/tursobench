@@ -90,14 +90,13 @@ fn utf16_encoding(head: &[u8], len: u64) -> Option<Encoding> {
     if let Some(mark) = utf16_mark(head) {
         return Some(mark);
     }
-    let pairs = head.chunks_exact(2);
+    let (pairs, _) = head.as_chunks::<2>();
     if pairs.len() < 4 {
         return None;
     }
-    let all = |f: fn(&[u8]) -> bool| head.chunks_exact(2).all(f);
-    if all(|p| p[1] == 0 && p[0] != 0) {
+    if pairs.iter().all(|p| p[1] == 0 && p[0] != 0) {
         Some(Encoding::Utf16Le)
-    } else if all(|p| p[0] == 0 && p[1] != 0) {
+    } else if pairs.iter().all(|p| p[0] == 0 && p[1] != 0) {
         Some(Encoding::Utf16Be)
     } else {
         None
@@ -105,9 +104,10 @@ fn utf16_encoding(head: &[u8], len: u64) -> Option<Encoding> {
 }
 
 fn units(bytes: &[u8], encoding: Encoding) -> impl Iterator<Item = u16> + '_ {
-    bytes.chunks_exact(2).map(move |p| match encoding {
-        Encoding::Utf16Be => u16::from_be_bytes([p[0], p[1]]),
-        _ => u16::from_le_bytes([p[0], p[1]]),
+    let (pairs, _) = bytes.as_chunks::<2>();
+    pairs.iter().map(move |&pair| match encoding {
+        Encoding::Utf16Be => u16::from_be_bytes(pair),
+        _ => u16::from_le_bytes(pair),
     })
 }
 

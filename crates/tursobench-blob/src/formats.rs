@@ -777,13 +777,7 @@ mod plist {
                 start,
                 len.checked_mul(2).ok_or(Error::Invalid("plist length"))?,
             )?;
-            Ok(char::decode_utf16(
-                units
-                    .chunks_exact(2)
-                    .map(|u| u16::from_be_bytes([u[0], u[1]])),
-            )
-            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-            .collect())
+            Ok(String::from_utf16be_lossy(units))
         }
         fn collection(
             &self,

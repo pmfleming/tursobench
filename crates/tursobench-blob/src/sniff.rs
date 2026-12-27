@@ -261,7 +261,7 @@ fn bmp_size(head: &[u8]) -> Option<(u32, u32)> {
         12 => Some((u16_le(head, 18)?, u16_le(head, 20)?)),
         40 | 52 | 56 | 64 | 108 | 124 => {
             let (w, h) = (i32_le(head, 18)?, i32_le(head, 22)?);
-            Some((w.unsigned_abs(), h.unsigned_abs())).filter(|_| w > 0)
+            (w > 0).then_some((w.unsigned_abs(), h.unsigned_abs()))
         }
         // Not a DIB header: another file that starts with "BM".
         _ => None,
