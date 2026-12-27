@@ -111,11 +111,17 @@ created empty.
 
 ## Schemas the engine refuses
 
-Turso 0.8.3 loads every table when it opens a database, so one object it cannot load
-stops the whole file, including its other tables. This is the case for STORED
-generated columns and for virtual tables whose module Turso does not have, such as
-SQLite's FTS5 and R-Tree. The application cannot skip them; it says which kind of
-object is in the way and leaves the file unchanged.
+Turso 0.8.3 loads every table when it opens a database. A STORED generated column
+stops the whole file, including its other tables; the application says so and leaves
+the file unchanged.
+
+A virtual table whose module Turso does not have, such as SQLite's FTS5 and R-Tree,
+is worse: the engine opens the file without that table, without anything created
+after it, and without any index. Reads of the other tables are right, but a write
+does not update the indexes, which breaks UNIQUE and damages the file. The
+application therefore refuses to open such a database for writing. Read-only, it
+says why a listed table is missing and refuses integrity and foreign-key checks,
+which would report the skipped objects as damage.
 
 ## Unpassed release gates
 

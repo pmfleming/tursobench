@@ -5,7 +5,7 @@ use tursobench_core::{
     Access, Browse, BrowseOptions, ColumnKind, CommitOutcome, Coordination, Edit, ErrorKind,
     EventKind, Filter, FilterExpr, FilterOp, ImportFormat, ImportSpec, InputKind, Value,
 };
-use tursobench_db::Operation;
+use tursobench_db::{Diagnostic, Operation};
 
 const UUID: &str = "550e8400-e29b-41d4-a716-446655440000";
 const OTHER: &str = "650e8400-e29b-41d4-a716-446655440000";
@@ -383,4 +383,40 @@ fn an_mvcc_database_is_written_by_one_session_at_a_time() {
         "{event:?}"
     );
     reader.close();
+}
+
+/// Written by SQLite: `early` with a unique index, then the FTS5 table
+/// `search`, then `late`.
+const SQLITE_FTS5: &[u8] = include_bytes!("../fixtures/sqlite-fts5.bin");
+
+#[test]
+fn a_database_the_engine_loads_in_part_is_read_only_and_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fts5.db");
+    std::fs::write(&path, SQLITE_FTS5).unwrap();
+    let before = common::Files::record(dir.path());
+    let (_session, event) = common::start(&path, Access::ReadWrite);
+    let EventKind::Failed(refused) = event else {
+        panic!("the engine would leave the index of `early` out of date: {event:?}");
+    };
+    assert!(refused.message.contains("“search”"), "{refused}");
+    assert!(before.unchanged());
+
+    let mut h = Client::open(&path, Access::ReadOnly);
+    let early = h.run(Operation::Browse(common::browse("early")));
+    early.assert_succeeded();
+    assert_eq!(early.result.rows.len(), 2);
+    let late = h.run(Operation::Count("late".into()));
+    let missing = late.result.completion.unwrap().error.unwrap();
+    assert!(missing.message.contains("“search”"), "{missing}");
+    for check in [Diagnostic::Integrity, Diagnostic::ForeignKeys] {
+        let reply = h.run(Operation::Diagnostic(check));
+        let error = reply
+            .failure
+            .or_else(|| reply.result.completion.unwrap().error)
+            .unwrap();
+        assert!(error.message.contains("cannot check"), "{error}");
+    }
+    h.close();
+    assert!(before.unchanged());
 }

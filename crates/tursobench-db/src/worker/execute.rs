@@ -263,6 +263,9 @@ pub(super) async fn execute(
             return Ok(());
         }
         validate(&sql, access, &parameters)?;
+        if sql::is_check(&sql) {
+            out.checkable()?;
+        }
         limit(c, limit_ms)?;
         let mut stmt = c.prepare(&sql).await.map_err(failure)?;
         let columns = columns(&stmt)
@@ -295,7 +298,7 @@ pub(super) async fn execute(
         ErrorKind::Interrupted => stopped(c, cancelled, limit_ms),
         // How the engine reports an interrupt that lands inside a trigger.
         ErrorKind::Busy if cancelled || expired => stopped(c, cancelled, limit_ms),
-        _ => error,
+        _ => out.explained(error),
     });
     completion.transaction = state(c);
     if out.discarded(ticket) {

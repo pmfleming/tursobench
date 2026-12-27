@@ -432,6 +432,7 @@ impl Session {
             wake: Arc::new(wake),
             discard: discard.clone(),
             closing: closing.clone(),
+            skipped: None,
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()

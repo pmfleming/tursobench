@@ -502,8 +502,10 @@ See [storage details](data-formats.md) for the schema, limits and recovery behav
 
 ## Important limits
 
-Turso refuses a whole database that contains a STORED generated column or a virtual
-table it has no module for, such as SQLite FTS5 or R-Tree. The error names which one.
+Turso refuses a whole database that contains a STORED generated column. A database with
+a virtual table Turso has no module for, such as SQLite FTS5 or R-Tree, can only be
+opened read-only, because Turso would not keep its indexes up to date. Tables created
+after that virtual table cannot be read. Each error names what is in the way.
 
 Stop ends the running statement, whether it reads or writes. A stopped write is
 undone in full; an open transaction stays open with its earlier work, and statements

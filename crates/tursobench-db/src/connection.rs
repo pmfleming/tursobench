@@ -7,7 +7,7 @@ use std::{
 use turso::{Builder, Connection};
 use tursobench_core::{
     Access, Bindings, Column, ConnectionSettings, Coordination, ErrorKind, Failure,
-    TransactionState, Value,
+    TransactionState, Value, quote_identifier,
 };
 
 pub(crate) fn failure(e: turso::Error) -> Failure {
@@ -152,6 +152,8 @@ pub(crate) struct Engine {
     pub(crate) browse: Connection,
     pub(crate) admission: Admission,
     pub(crate) coordination: Coordination,
+    /// A virtual table the engine skipped, with everything created after it.
+    pub(crate) skipped: Option<String>,
 }
 /// A builder able to read every database this engine can create: without a
 /// capability, a database that uses it fails to open or, for custom types,
@@ -175,6 +177,29 @@ async fn validate_schema(c: &Connection) -> Result<(), Failure> {
         .map_err(failure)?;
     while rows.next().await.map_err(failure)?.is_some() {}
     Ok(())
+}
+/// The first virtual table the engine has no module for. It opens such a file
+/// without that table, whatever was created after it, or any index, so a write
+/// would leave indexes out of date.
+async fn skipped(c: &Connection) -> Result<Option<String>, Failure> {
+    let mut rows = c
+        .query(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND sql LIKE 'CREATE VIRTUAL TABLE%'",
+            (),
+        )
+        .await
+        .map_err(failure)?;
+    let mut names = vec![];
+    while let Some(row) = rows.next().await.map_err(failure)? {
+        names.push(row.get::<String>(0).map_err(failure)?);
+    }
+    for name in names {
+        let read = format!("SELECT * FROM {}", quote_identifier(&name));
+        if c.prepare(&read).await.is_err() {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
 }
 fn database_file(path: &Path) -> Result<PathBuf, Failure> {
     let path = std::fs::canonicalize(path).map_err(|e| Failure {
@@ -247,7 +272,14 @@ async fn engine(
             .build()
             .await
             .map_err(failure)?;
-        validate_schema(&preflight.connect().map_err(failure)?).await?;
+        let c = preflight.connect().map_err(failure)?;
+        validate_schema(&c).await?;
+        if let Some(name) = skipped(&c).await? {
+            return Err(Failure::input(format!(
+                "This database can only be opened read-only: Turso has no module for its virtual                  table “{name}” (such as SQLite FTS5 or R-Tree) and ignores the database's                  indexes, so a write would damage them. The file was not changed."
+            )));
+        }
+        drop(c);
         drop(preflight);
     }
     if exclusive {
@@ -284,11 +316,13 @@ async fn engine(
         configure(c, settings).await?;
     }
     validate_schema(&browse).await?;
+    let skipped = skipped(&browse).await?;
     Ok(Engine {
         db,
         editor,
         browse,
         admission,
         coordination,
+        skipped,
     })
 }

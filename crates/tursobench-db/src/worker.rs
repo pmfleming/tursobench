@@ -37,6 +37,8 @@ pub(super) struct Output {
     pub(super) wake: Arc<dyn Fn() + Send + Sync>,
     pub(super) discard: Arc<crate::DeliveryControl>,
     pub(super) closing: Arc<AtomicBool>,
+    /// See [`Engine::skipped`].
+    pub(super) skipped: Option<Arc<str>>,
 }
 impl Output {
     fn invalidated(&self, ticket: Ticket, schema: bool) {
@@ -59,6 +61,26 @@ impl Output {
     }
     fn closing(&self) -> bool {
         self.closing.load(Ordering::Acquire)
+    }
+    /// Adds why a table the catalog lists does not exist for the engine.
+    fn explained(&self, mut failure: Failure) -> Failure {
+        if let Some(name) = &self.skipped
+            && failure.message.contains("no such table")
+        {
+            failure.message.push_str(&format!(
+                ". Turso has no module for the virtual table “{name}” (such as SQLite FTS5 or                  R-Tree) and skips it and every table created after it"
+            ));
+        }
+        failure
+    }
+    /// Refuses a check that would report the objects the engine skipped as damage.
+    fn checkable(&self) -> Result<(), Failure> {
+        match &self.skipped {
+            None => Ok(()),
+            Some(name) => Err(Failure::input(format!(
+                "Turso cannot check this database, because it has no module for the virtual                  table “{name}” and skips part of the schema. Check it with SQLite."
+            ))),
+        }
     }
     fn send(&self, ticket: Ticket, kind: EventKind) -> bool {
         self.deliver(ticket, kind, false)
@@ -132,7 +154,7 @@ pub(super) async fn worker(
     access: Access,
     settings: ConnectionSettings,
     rx: Receiver<Request>,
-    output: Output,
+    mut output: Output,
 ) {
     let ticket = Ticket {
         database: id,
@@ -148,6 +170,7 @@ pub(super) async fn worker(
             return;
         }
     };
+    output.skipped = engine.skipped.as_deref().map(Into::into);
     let mut watch = match Watch::start(&source_path, &engine.browse, engine.coordination).await {
         Ok(watch) => watch,
         Err(e) => {
@@ -263,7 +286,7 @@ impl<'a> Worker<'a> {
                 operation => match self.dispatch(ticket, operation).await {
                     Ok(Some(event)) => event,
                     Ok(None) => break,
-                    Err(error) => EventKind::Failed(error),
+                    Err(error) => EventKind::Failed(self.output.explained(error)),
                 },
             };
             self.output.finish(ticket, event);
@@ -383,6 +406,9 @@ impl<'a> Worker<'a> {
             }
             Operation::Profile(request) => self.profile(&request).await?,
             Operation::Diagnostic(kind) => {
+                if kind == crate::Diagnostic::ForeignKeys {
+                    self.output.checkable()?;
+                }
                 Query::read(self.browse, kind.query(self.browse).await?, vec![].into())
             }
             Operation::Count(name) => {

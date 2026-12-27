@@ -400,23 +400,26 @@ pub fn controls_transaction(sql: &str) -> bool {
     transaction_control(sql)
 }
 
+/// Whether `sql` checks the whole database for damage.
+pub(crate) fn is_check(sql: &str) -> bool {
+    const CHECKS: [&str; 3] = ["integrity_check", "quick_check", "foreign_key_check"];
+    matches!(
+        first_command(sql),
+        Some(Cmd::Stmt(turso_parser::ast::Stmt::Pragma { name, .. }))
+            if CHECKS.iter().any(|c| c.eq_ignore_ascii_case(name.name.as_str()))
+    )
+}
+
 /// What may end `sql` while it runs. The engine undoes an interrupted write
 /// whole, but promises nothing for a transaction boundary or a setting.
 pub(crate) fn stop(sql: &str) -> Stop {
     use turso_parser::ast::Stmt;
-    const CHECKS: [&str; 3] = ["integrity_check", "quick_check", "foreign_key_check"];
     match first_command(sql) {
         Some(Cmd::Stmt(Stmt::Select(_)) | Cmd::Explain(_) | Cmd::ExplainQueryPlan { .. }) => {
             Stop::OnDiscard
         }
-        Some(Cmd::Stmt(Stmt::Pragma { name, .. })) => {
-            let name = name.name.as_str();
-            if CHECKS.iter().any(|c| c.eq_ignore_ascii_case(name)) {
-                Stop::OnDiscard
-            } else {
-                Stop::Never
-            }
-        }
+        Some(Cmd::Stmt(Stmt::Pragma { .. })) if is_check(sql) => Stop::OnDiscard,
+        Some(Cmd::Stmt(Stmt::Pragma { .. })) => Stop::Never,
         Some(Cmd::Stmt(_)) if effect(sql).writes() => Stop::OnCancel,
         _ => Stop::Never,
     }

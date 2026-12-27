@@ -96,8 +96,9 @@ not certify general latency or total process-memory limits.
   ROWID, hidden/generated columns and array, struct or union columns. Other database engines are out of scope.
 - No old tursotui-engine fixture or broad file-format compatibility claim. No
   live external application stores were used. A database with a STORED generated
-  column or a virtual table Turso has no module for (SQLite FTS5, R-Tree) cannot be
-  opened at all, because the engine refuses its schema. Sync/encryption and other
+  column cannot be opened at all, because the engine refuses its schema. One with a
+  virtual table Turso has no module for (SQLite FTS5, R-Tree) opens read-only, and
+  only its tables created before that one can be read. Sync/encryption and other
   experimental engine features remain disabled/unqualified.
 - Fresh `cargo audit` (2026-11-04) exits successfully with **four upstream
   warnings**, none suppressed: `lru` RUSTSEC-2026-0253 and the unmaintained
